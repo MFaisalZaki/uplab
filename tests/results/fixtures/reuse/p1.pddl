@@ -1,0 +1,5 @@
+(define (problem p1)
+  (:domain reuse)
+  (:objects a b c - location)
+  (:init (at a) (move a b) (move b c))
+  (:goal (at c)))

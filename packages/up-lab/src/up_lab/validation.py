@@ -133,6 +133,7 @@ def validate_run(run_dir: Union[str, Path]) -> Dict[str, Any]:
     lines = plans_file.read_text().splitlines() if plans_file.exists() else []
     entries = [json.loads(line) for line in lines if line.strip()]
     get_environment().credits_stream = None
+    get_environment().error_used_name = False  # as in the worker
     problem = None
     if entries:
         try:

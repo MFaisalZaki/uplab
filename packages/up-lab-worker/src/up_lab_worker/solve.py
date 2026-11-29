@@ -295,7 +295,10 @@ class Run:
         """Parses the problem and runs the pipeline of the variant."""
         self.event("start")
         random.seed(self.run.get("seed"))
-        up.environment.get_environment().credits_stream = None
+        environment = up.environment.get_environment()
+        environment.credits_stream = None
+        # benchmark domains reuse names, e.g. for a predicate and an action
+        environment.error_used_name = False
         start = _clock()
         problem = load_problem(self.run["task"])
         self.out["phases"]["parse"] = _since(start)

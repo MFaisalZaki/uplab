@@ -15,6 +15,7 @@ from up_lab.plugins import hook
 
 MANIFEST = "uplab-benchmark.yaml"
 PDDL_SUFFIXES = (".pddl", ".hddl")
+_DOMAIN_AFFIX = re.compile(r"^domain[-_]|[-_]domain$", re.IGNORECASE)
 
 
 def _git(*args: str, cwd: Optional[Path] = None) -> str:
@@ -79,7 +80,8 @@ def _domain_name(root: Path, directory: Path) -> str:
 def pddl_layout(root: Path) -> Optional[List[Dict[str, Any]]]:
     """
     Directories holding PDDL/HDDL domain and problem files: either one domain
-    file for all problems, or one per problem (``pNN-domain``, ``domain_pNN``).
+    file for all problems, or one per problem (``pNN-domain``, ``domain_pNN``,
+    also for a problem named ``pNN-<anything>``).
 
     :param root: the benchmark root.
     :return: task dicts, or ``None`` when no directory matches.
@@ -93,10 +95,16 @@ def pddl_layout(root: Path) -> Optional[List[Dict[str, Any]]]:
         shared = names.get("domain") or (
             next(iter(domains.values())) if len(domains) == 1 else None
         )
+        # "p01-domain" and "domain_p01" are the domains of the problems "p01*"
+        prefixes = {_DOMAIN_AFFIX.sub("", d): f for d, f in domains.items()}
+        prefixes.pop("", None)
         for stem in sorted(set(names) - set(domains), key=_natural):
-            candidates = (f"{stem}-domain", f"{stem}_domain", f"domain-{stem}")
-            own = next(
-                (domains[c] for c in (*candidates, f"domain_{stem}") if c in domains),
+            own = prefixes.get(stem) or next(
+                (
+                    f
+                    for prefix, f in sorted(prefixes.items(), key=lambda i: -len(i[0]))
+                    if stem.startswith((f"{prefix}-", f"{prefix}_"))
+                ),
                 None,
             )
             domain_file = own or shared
@@ -193,6 +201,11 @@ def find_tasks(benchmark: BenchmarkConfig, lock: Dict[str, Any]) -> List[Dict]:
             k: str((root / raw[k]).resolve()) if raw.get(k) else None
             for k in ("domain_file", "problem_file")
         }
+        attributes: Dict[str, Any] = {}
+        for pattern, values in benchmark.attributes.items():
+            if fnmatch(key, pattern):
+                attributes.update(values)
+        attributes.update(raw.get("attributes") or {})  # the manifest has the last word
         tasks.append(
             {
                 "id": f"{benchmark.name}/{key}",
@@ -208,6 +221,7 @@ def find_tasks(benchmark: BenchmarkConfig, lock: Dict[str, Any]) -> List[Dict]:
                 "python_path": str(root.resolve()) if fmt == "python" else None,
                 "reference_cost": raw.get("reference_cost"),
                 "tags": list(raw.get("tags") or []),
+                "attributes": attributes,
             }
         )
     return tasks

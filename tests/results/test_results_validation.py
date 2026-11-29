@@ -46,6 +46,13 @@ def test_valid_plan_cost_from_action_costs(make_run, tmp_path: Path):
     assert result["parsed"] == {}
 
 
+def test_names_used_twice_in_a_domain(make_run, tmp_path: Path):
+    """`move` is a predicate and an action, as `up` is in IPC floortile."""
+    run_dir = make_run(tmp_path, "local/reuse/p1", "good", plans=[LONG])
+    result = validate_run(run_dir)
+    assert result["summary"]["valid"] == 1 and result["plans"][0]["cost"] == 2
+
+
 def test_invalid_plan(make_run, tmp_path: Path):
     result = validate_run(make_run(tmp_path, "local/route/p1", "bad", plans=[BAD]))
     assert result["plans"][0]["valid"] is False

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import shlex
 from pathlib import Path
 from typing import Any, Dict, Iterator, List
@@ -11,6 +12,7 @@ from up_lab.config import ExperimentConfig, UPLabError
 
 RUN_SCHEMA = "uplab/run/1"
 LOCK_SCHEMA = "uplab/lock/1"
+_TASK_ATTRIBUTE = re.compile(r"\$\{task\.[^}]+\}")
 
 
 def run_id(task_id: str, variant: str, request: str, seed: int) -> str:
@@ -25,7 +27,8 @@ def run_id(task_id: str, variant: str, request: str, seed: int) -> str:
 def substitute(value: Any, values: Dict[str, Any]) -> Any:
     """
     Replaces ``${name}`` placeholders in (nested) parameters. A string that
-    is exactly one placeholder becomes the typed value.
+    is exactly one placeholder becomes the typed value; ``${task.<name>}``
+    for an attribute the task does not have becomes ``None``.
 
     :param value: a parameter value.
     :param values: placeholder names and their values.
@@ -40,6 +43,8 @@ def substitute(value: Any, values: Dict[str, Any]) -> Any:
             if value == f"${{{name}}}":
                 return replacement
             value = value.replace(f"${{{name}}}", str(replacement))
+        if _TASK_ATTRIBUTE.fullmatch(value):
+            return None
     return value
 
 
@@ -101,6 +106,7 @@ def expand(config: ExperimentConfig, lock: Dict[str, Any]) -> Iterator[Dict]:
                         "k": request.k,
                         "quality_bound": request.quality_bound,
                         "seed": seed,
+                        **{f"task.{k}": v for k, v in task["attributes"].items()},
                     }
                     described = variant.model_dump(mode="json")
                     for step in described["pipeline"]:

@@ -51,7 +51,42 @@ def test_pddl_layout(bench: Path, tmp_path: Path) -> None:
         "python_path": None,
         "reference_cost": None,
         "tags": [],
+        "attributes": {},
     }
+
+
+def test_domain_file_of_a_longer_problem_name(tmp_path: Path) -> None:
+    source = tmp_path / "src" / "airport"
+    source.mkdir(parents=True)
+    for name in ("p01-domain", "p01-airport1-p1", "p02-domain", "p02-airport1-p1"):
+        (source / f"{name}.pddl").write_text("(define)")
+    tasks = tasks_of(source.parent, tmp_path / "exp")
+    assert [(t["problem"], Path(t["domain_file"]).name) for t in tasks] == [
+        ("p01-airport1-p1", "p01-domain.pddl"),
+        ("p02-airport1-p1", "p02-domain.pddl"),
+    ]
+
+
+def test_attributes(bench: Path, tmp_path: Path) -> None:
+    attributes = {"gripper/*": {"kinds": ["ball"], "n": 1}, "*/p2": {"n": 2}}
+    tasks = {t["id"]: t for t in tasks_of(bench, tmp_path, attributes=attributes)}
+    assert tasks["b/gripper/p1"]["attributes"] == {"kinds": ["ball"], "n": 1}
+    assert tasks["b/gripper/p2"]["attributes"] == {"kinds": ["ball"], "n": 2}
+    assert tasks["b/htn/t1"]["attributes"] == {}
+    manifest = {
+        "tasks": [
+            {
+                "domain": "gripper",
+                "problem": "p1",
+                "domain_file": "gripper/domain.pddl",
+                "problem_file": "gripper/p1.pddl",
+                "attributes": {"n": 3},
+            }
+        ]
+    }
+    (bench / benchmarks.MANIFEST).write_text(yaml.safe_dump(manifest))
+    (task,) = tasks_of(bench, tmp_path, attributes=attributes)
+    assert task["attributes"] == {"kinds": ["ball"], "n": 3}
 
 
 def test_selection(bench: Path, tmp_path: Path) -> None:

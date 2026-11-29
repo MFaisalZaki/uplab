@@ -195,6 +195,21 @@ def test_oneshot_pyperplan(tmp_path: Path) -> None:
     assert not (tmp_path / "stderr.log").read_text().count("Traceback")
 
 
+def test_names_used_twice_in_a_domain(tmp_path: Path) -> None:
+    """A predicate and an action of the same name, as in IPC floortile."""
+    reuse = Path(__file__).parents[1] / "results" / "fixtures" / "reuse"
+    task = {
+        **pddl_task(),
+        "domain_file": str(reuse / "domain.pddl"),
+        "problem_file": str(reuse / "p1.pddl"),
+    }
+    result = execute(tmp_path / "run", [{"engine": "pyperplan"}], task=task)
+    assert result["status"] == "SOLVED"
+    (record,) = plan_records(tmp_path / "run")
+    text = (tmp_path / "run" / record["file"]).read_text()
+    assert text == "move(a, b)\nmove(b, c)\n"
+
+
 def test_timeout(tmp_path: Path) -> None:
     result = execute(tmp_path, [{"engine": "toy_engines:Sleeper"}], time=1)
     assert result["status"] == "TIMEOUT"

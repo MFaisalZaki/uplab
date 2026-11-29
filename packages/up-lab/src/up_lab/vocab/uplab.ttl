@@ -126,6 +126,7 @@ uplab:domainFile a owl:DatatypeProperty ; rdfs:domain uplab:Task ; rdfs:range xs
 uplab:problemFile a owl:DatatypeProperty ; rdfs:domain uplab:Task ; rdfs:range xsd:string .
 uplab:factory a owl:DatatypeProperty ; rdfs:domain uplab:Task ; rdfs:range xsd:string .
 uplab:tag a owl:DatatypeProperty ; rdfs:domain uplab:Task ; rdfs:range xsd:string .
+uplab:attributes a owl:DatatypeProperty ; rdfs:domain uplab:Task ; rdfs:range xsd:string ; rdfs:comment "The task attributes, as JSON." .
 uplab:revision a owl:DatatypeProperty ; rdfs:domain uplab:BenchmarkSource ; rdfs:range xsd:string .
 uplab:requirement a owl:DatatypeProperty ; rdfs:domain uplab:Planner ; rdfs:range xsd:string .
 uplab:environmentHash a owl:DatatypeProperty ; rdfs:domain uplab:Planner ; rdfs:range xsd:string .

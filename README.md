@@ -99,7 +99,8 @@ variants:
         params: {k: "${k}", seed: "${seed}"}
 ```
 
-`${k}`, `${quality_bound}` and `${seed}` are replaced per run. A planner that
+`${k}`, `${quality_bound}` and `${seed}` are replaced per run, and
+`${task.<name>}` by an attribute of the task (see "Adding a benchmark"). A planner that
 returns several plans implements `up_lab_worker.mixins.PlanSetPlannerMixin`
 and is asked with a `mode: planset` request; anytime engines work with
 `mode: anytime`.
@@ -114,11 +115,17 @@ benchmarks:
     subdir: classical
     include: ["gripper/*"]          # fnmatch on "<domain>/<problem>"
     max_per_domain: 5
+    attributes:                     # optional, by the same patterns
+      "gripper/*": {resource_kinds: [gripper]}
 ```
 
+`attributes` tells engines what is not in the task files: a parameter
+`"${task.resource_kinds}"` of a variant becomes `[gripper]` on these tasks and
+`null` on the others.
+
 Tasks are found by layout: `pddl` (a directory with one domain file and
-problem files, or `pNN.pddl` with `pNN-domain.pddl` / `domain_pNN.pddl`;
-`.pddl` and `.hddl`) or `anml` (`*.anml` files). Anything else, including
+problem files, or `pNN.pddl` / `pNN-<name>.pddl` with `pNN-domain.pddl` /
+`domain_pNN.pddl`; `.pddl` and `.hddl`) or `anml` (`*.anml` files). Anything else, including
 tasks built by a Python function, is listed in a manifest
 `uplab-benchmark.yaml` in the source (or given by `manifest:`); see
 [docs/architecture.md](docs/architecture.md#benchmark-manifest-uplab-benchmarkyaml).

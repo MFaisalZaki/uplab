@@ -38,6 +38,8 @@ class BenchmarkConfig(_Model):
     include: List[str] = []
     exclude: List[str] = []
     max_per_domain: Optional[int] = Field(default=None, ge=1)
+    attributes: Dict[str, Dict[str, Any]] = {}
+    """Task attributes by ``fnmatch`` pattern on ``<domain>/<problem>``."""
 
 
 class PlannerConfig(_Model):

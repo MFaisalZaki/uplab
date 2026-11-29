@@ -195,6 +195,11 @@ def build_record(run_dir: Path, context: Dict[str, Any]) -> Dict[str, Any]:
             "factory": task.get("factory"),
             "referenceCost": task["reference_cost"],
             "tag": task.get("tags"),
+            "attributes": (
+                json.dumps(task["attributes"], sort_keys=True)
+                if task.get("attributes")
+                else None
+            ),
         },
         {
             "@id": ids["domain"],

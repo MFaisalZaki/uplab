@@ -31,6 +31,38 @@ def test_substitute() -> None:
         "plain": "text",
     }
     assert build.substitute("${k}", {"k": None}) is None
+    attributes = {"task.kinds": ["rover"], "task.n": 2}
+    params = {"kinds": "${task.kinds}", "missing": "${task.other}", "n": "n=${task.n}"}
+    assert build.substitute(params, attributes) == {
+        "kinds": ["rover"],
+        "missing": None,
+        "n": "n=2",
+    }
+
+
+def test_task_attributes_reach_the_parameters(make_exp: Callable[..., Any]) -> None:
+    variant = {
+        "name": "v",
+        "planner": "pp",
+        "engine": "mod:Engine",
+        "params": {"kinds": "${task.kinds}"},
+    }
+    source = make_exp()[1].benchmarks[0].source
+    benchmark = {
+        "name": "b",
+        "source": source,
+        "attributes": {"gripper/*": {"kinds": ["ball"]}},
+    }
+    exp_dir, config = make_exp(variants=[variant], benchmarks=[benchmark])
+    build.build(exp_dir, config)
+    params = {}
+    for line in build.read_index(exp_dir):
+        run = json.loads((exp_dir / "runs" / line["run_id"] / "run.json").read_text())
+        params[line["task"]] = run["variant"]["pipeline"][0]["params"]
+        expected = {"kinds": ["ball"]} if "gripper" in line["task"] else {}
+        assert run["task"]["attributes"] == expected
+    assert params["b/gripper/p1"] == {"kinds": ["ball"]}
+    assert params["b/htn/t1"] == {"kinds": None}
 
 
 def test_build_writes_the_matrix(make_exp: Callable[..., Any]) -> None:

@@ -86,6 +86,7 @@ benchmarks:
     include: ["gripper/*"]          # fnmatch on "<domain>/<problem>"; empty = all
     exclude: []
     max_per_domain: null
+    attributes: {}                  # {<fnmatch on "<domain>/<problem>">: {<name>: <value>}}, see "Task attributes"
 planners:
   - name: pyperplan                 # unique
     source: [up-pyperplan]          # pip requirement(s): PyPI spec, git URL, or local path
@@ -95,7 +96,7 @@ variants:
     planner: pyperplan
     pipeline:                       # all steps but the last are compilers
       - engine: pyperplan           # UP engine name, or "module:Class"
-        params: {}                  # constructor kwargs; "${k}", "${quality_bound}", "${seed}" are substituted
+        params: {}                  # constructor kwargs; "${k}", "${quality_bound}", "${seed}", "${task.<name>}" are substituted
         compilation_kind: null      # compilers only, a CompilationKind name
     compile_only: false             # true: every step is a compiler, no planning
 requests:
@@ -129,6 +130,30 @@ reports: []                         # [{name, query: builtin:<name> | plugin:<na
 A variant may use the shorthand `engine:` + `params:` instead of a one-step
 `pipeline`.
 
+### Task attributes
+
+A task carries free-form `attributes`: what an engine has to be told about
+the task that is not in its files, such as the objects a diversity feature
+counts. They are given per benchmark, by `fnmatch` pattern on
+`<domain>/<problem>` (every matching pattern applies, later ones override
+earlier ones), and per task in a manifest, which has the last word. A
+parameter `"${task.<name>}"` is replaced by the attribute, with its type, and
+by `null` on a task that does not have it.
+
+```yaml
+benchmarks:
+  - name: classical
+    source: https://github.com/AI-Planning/classical-domains
+    subdir: classical
+    attributes:
+      "rovers/*": {resource_kinds: [rover]}
+variants:
+  - name: mine
+    planner: mine
+    engine: "up_mine.engine:MyEngine"
+    params: {resource_kinds: "${task.resource_kinds}"}
+```
+
 ### Benchmark manifest (`uplab-benchmark.yaml`)
 
 Optional; in the repository root (or `subdir`), or given by `manifest:`.
@@ -145,6 +170,7 @@ tasks:
     factory_args: {}
     reference_cost: 11
     tags: [ipc-1998]
+    attributes: {}                  # see "Task attributes"
 ```
 
 HDDL is read by UP's `PDDLReader`, so it uses `format: pddl`.
@@ -186,7 +212,7 @@ digits of sha1 over `task.id|variant.name|request.name|seed`.
     "domain_file": "/abs/domain.pddl", "problem_file": "/abs/prob01.pddl",
     "files_sha256": {"domain_file": "...", "problem_file": "..."},
     "factory": null, "factory_args": {}, "python_path": null,
-    "reference_cost": null, "tags": []
+    "reference_cost": null, "tags": [], "attributes": {}
   },
   "variant": {
     "name": "pyperplan", "planner": "pyperplan", "compile_only": false,
@@ -308,7 +334,9 @@ the output of log-parser plugins.
   and always writes `result.json`.
 - `up_lab_worker.solve`: loads the problem, checks `supports(problem.kind)`,
   runs the pipeline, appends plans and events as they arrive, writes
-  `solve.json` (its part of the result) at the end.
+  `solve.json` (its part of the result) at the end. Problems are loaded with
+  the UP environment flag `error_used_name` off, here and in `collect`:
+  benchmark domains use one name for, say, a predicate and an action.
 - Engines: `"module:Class"` is registered with `factory.add_engine`; the
   class comes from `factory.engine(name)` and is instantiated with the
   parameters and used as a context manager.
