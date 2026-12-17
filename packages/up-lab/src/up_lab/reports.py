@@ -47,6 +47,14 @@ def _check_renderer(entry: dict[str, Any], renderers: dict[str, Any]) -> None:
         )
 
 
+def _wanted(exp_dir: Path, names: list[str] | None) -> list[dict[str, Any]]:
+    """The configured reports (the default ones when none is) with these names."""
+    configured = experiment_config(exp_dir)["reports"] or DEFAULT_REPORTS
+    # Names may repeat (one query, several renderers): select validates them.
+    wanted = select({r["name"]: r for r in configured}, names, "reports")
+    return [r for r in configured if r["name"] in wanted]
+
+
 def report(
     exp_dir: str | Path, names: list[str] | None = None, html: bool = False
 ) -> list[Path]:
@@ -60,10 +68,7 @@ def report(
     :return: The written files.
     """
     exp_dir = Path(exp_dir)
-    configured = experiment_config(exp_dir)["reports"] or DEFAULT_REPORTS
-    # Names may repeat (one query, several renderers): select validates them.
-    wanted = select({r["name"]: r for r in configured}, names, "reports")
-    reports = [r for r in configured if r["name"] in wanted]
+    reports = _wanted(exp_dir, names)
     (exp_dir / "reports").mkdir(exist_ok=True)
     renderers = hook("uplab_renderers")
     store = open_store(exp_dir, read_only=True)

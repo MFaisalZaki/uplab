@@ -3,7 +3,6 @@
 import hashlib
 import itertools
 import json
-import re
 import shlex
 from collections.abc import Iterator
 from pathlib import Path
@@ -17,12 +16,12 @@ from up_lab.config import (
     VariantConfig,
 )
 from up_lab.model import LOCK_SCHEMA, IndexLine, Lock, PlannerLock, RunSpec, Task
+from up_lab_worker.placeholders import run_values, substitute
 from up_lab_worker.schema import RUN_SCHEMA, Limits, Request, Variant
 
 __all__ = ["LOCK_SCHEMA", "build", "expand", "pending", "read_index", "read_lock"]
 ENV_KEYS = ("python", "source", "freeze_sha256", "packages")
 """The parts of a planner's lock entry recorded in its runs."""
-_TASK_ATTRIBUTE = re.compile(r"\$\{task\.[^}]+\}")
 
 
 def run_id(task_id: str, variant: str, request: str, seed: int) -> str:
@@ -32,30 +31,6 @@ def run_id(task_id: str, variant: str, request: str, seed: int) -> str:
     """
     key = f"{task_id}|{variant}|{request}|{seed}"
     return hashlib.sha1(key.encode(), usedforsecurity=False).hexdigest()[:12]
-
-
-def substitute(value: Any, values: dict[str, Any]) -> Any:
-    """
-    Replaces ``${name}`` placeholders in (nested) parameters. A string that
-    is exactly one placeholder becomes the typed value; ``${task.<name>}``
-    for an attribute the task does not have becomes ``None``.
-
-    :param value: a parameter value.
-    :param values: placeholder names and their values.
-    :return: the value with placeholders substituted.
-    """
-    if isinstance(value, dict):
-        return {k: substitute(v, values) for k, v in value.items()}
-    if isinstance(value, list):
-        return [substitute(v, values) for v in value]
-    if isinstance(value, str):
-        for name, replacement in values.items():
-            if value == f"${{{name}}}":
-                return replacement
-            value = value.replace(f"${{{name}}}", str(replacement))
-        if _TASK_ATTRIBUTE.fullmatch(value):
-            return None
-    return value
 
 
 def read_lock(exp_dir: Path) -> Lock:
@@ -105,13 +80,13 @@ def _run_spec(
     env: PlannerLock,
 ) -> RunSpec:
     """The ``run.json`` of one cell of the matrix, parameters substituted."""
+    described = variant.model_dump(mode="json")
+    requested = request.model_dump(mode="json")
     values = {
         "k": request.k,
         "quality_bound": request.quality_bound,
-        "seed": seed,
-        **{f"task.{k}": v for k, v in (task.get("attributes") or {}).items()},
+        **run_values(cast(dict[str, Any], task), described, requested, seed),
     }
-    described = variant.model_dump(mode="json")
     for step in described["pipeline"]:
         step["params"] = substitute(step["params"], values)
     return {
@@ -121,7 +96,7 @@ def _run_spec(
         "seed": seed,
         "task": task,
         "variant": cast(Variant, described),
-        "request": cast(Request, request.model_dump(mode="json")),
+        "request": cast(Request, requested),
         "limits": cast(Limits, config.limits.model_dump(mode="json")),
         "planner_env": {k: env.get(k) for k in ENV_KEYS},
     }

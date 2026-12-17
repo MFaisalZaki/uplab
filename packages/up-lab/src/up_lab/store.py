@@ -70,21 +70,25 @@ def load_query(ref: str, exp_dir: Path | None = None) -> str:
     """
     kind, _, name = ref.partition(":")
     if kind in ("builtin", "plugin"):
-        from up_lab.plugins import hook
-
-        path = Path(__file__).parent / "queries" / f"{name}.rq"
-        if kind == "builtin" and path.exists():
-            return path.read_text()
-        queries = hook("uplab_queries")
-        if name not in queries:
-            raise UPLabError(f"Query not found: {ref}")
-        return str(queries[name])
+        return _named_query(kind, name, ref)
     path = Path(ref)
     if exp_dir is not None and (Path(exp_dir) / ref).exists():
         path = Path(exp_dir) / ref
     if not path.exists():
         raise UPLabError(f"Query not found: {ref}")
     return path.read_text()
+
+
+def _named_query(kind: str, name: str, ref: str) -> str:
+    from up_lab.plugins import hook
+
+    path = Path(__file__).parent / "queries" / f"{name}.rq"
+    if kind == "builtin" and path.exists():
+        return path.read_text()
+    queries = hook("uplab_queries")
+    if name not in queries:
+        raise UPLabError(f"Query not found: {ref}")
+    return str(queries[name])
 
 
 def with_prefixes(sparql: str) -> str:
@@ -147,13 +151,15 @@ def query(source: Path | str | ox.Store, sparql: str) -> pd.DataFrame:
         CONSTRUCT), with plain Python values.
     """
     store = source if isinstance(source, ox.Store) else open_store(source, True)
-    result = run_query(store, sparql)
+    columns, rows = _table(run_query(store, sparql))
+    return pd.DataFrame(rows, columns=columns)
+
+
+def _table(result: Any) -> tuple[list[str], list[list[Any]]]:
+    """The columns and rows of a query result."""
     if isinstance(result, ox.QuerySolutions):
         columns = [variable.value for variable in result.variables]
-        rows = [[to_python(solution[c]) for c in columns] for solution in result]
-    elif isinstance(result, ox.QueryTriples):
-        columns = ["s", "p", "o"]
-        rows = [[to_python(term) for term in triple] for triple in result]
-    else:
-        columns, rows = ["result"], [[bool(result)]]
-    return pd.DataFrame(rows, columns=columns)
+        return columns, [[to_python(s[c]) for c in columns] for s in result]
+    if isinstance(result, ox.QueryTriples):
+        return ["s", "p", "o"], [list(map(to_python, triple)) for triple in result]
+    return ["result"], [[bool(result)]]

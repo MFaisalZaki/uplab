@@ -60,6 +60,12 @@ def _key(benchmark: BenchmarkConfig, raw: RawTask) -> tuple[str, str]:
         raise UPLabError(f"benchmark {benchmark.name}: bad task {raw!r}") from error
 
 
+def _matches(benchmark: BenchmarkConfig, key: str) -> bool:
+    """Whether ``include`` keeps a ``domain/problem`` and ``exclude`` doesn't."""
+    included = not benchmark.include or any(fnmatch(key, p) for p in benchmark.include)
+    return included and not any(fnmatch(key, p) for p in benchmark.exclude)
+
+
 def _selected(
     benchmark: BenchmarkConfig, raws: list[RawTask]
 ) -> Iterator[tuple[str, RawTask]]:
@@ -68,9 +74,7 @@ def _selected(
     for raw in raws:
         domain, problem = _key(benchmark, raw)
         key = f"{domain}/{problem}"
-        if benchmark.include and not any(fnmatch(key, p) for p in benchmark.include):
-            continue
-        if any(fnmatch(key, p) for p in benchmark.exclude):
+        if not _matches(benchmark, key):
             continue
         per_domain[domain] += 1
         if benchmark.max_per_domain and per_domain[domain] > benchmark.max_per_domain:
@@ -94,13 +98,18 @@ def _sha256(path: Path) -> str:
         raise UPLabError(f"cannot read task file {path}: {error}") from error
 
 
+def _files(root: Path, raw: RawTask) -> dict[str, str | None]:
+    """The task's files, absolute."""
+    return {
+        k: str((root / raw[k]).resolve()) if raw.get(k) else None for k in TASK_FILES
+    }
+
+
 def _task(
     benchmark: BenchmarkConfig, lock: BenchmarkLock, root: Path, key: str, raw: RawTask
 ) -> Task:
     fmt = raw.get("format", "pddl")
-    files = {
-        k: str((root / raw[k]).resolve()) if raw.get(k) else None for k in TASK_FILES
-    }
+    files = _files(root, raw)
     return {
         "id": f"{benchmark.name}/{key}",
         "source": benchmark.name,

@@ -26,11 +26,11 @@ from unified_planning.engines.results import PlanGenerationResultStatus as Statu
 from unified_planning.environment import get_environment
 from unified_planning.exceptions import UPException
 from unified_planning.model import AbstractProblem
-from unified_planning.plans import Plan, SequentialPlan, TimeTriggeredPlan
+from unified_planning.plans import Plan
 
 from up_lab_worker.files import write_json
 from up_lab_worker.mixins import PlanSetPlannerMixin
-from up_lab_worker.plans import canonical_plan, write_plan
+from up_lab_worker.plans import canonical_plan, plan_actions, write_plan
 from up_lab_worker.problems import load_problem, problem_size
 from up_lab_worker.schema import (
     FAILED,
@@ -123,6 +123,29 @@ class Run:
         if plan is None:
             return
         wall, cpu = _clock()
+        plan = self._map_back(plan)
+        key = canonical_plan(plan)
+        if key in self._seen:
+            return
+        self._seen.add(key)
+        self.count += 1
+        actions = plan_actions(plan)
+        record = {
+            "index": self.count,
+            "file": f"plans/{self.count:05d}.plan",
+            "wall_time": round(wall, 6),
+            "cpu_time": round(cpu, 6),
+            "claimed_cost": None,
+            "length": None if actions is None else len(actions),
+            "kind": plan.kind.name,
+        }
+        write_plan(plan, self.dir / record["file"])
+        self._plans.write(json.dumps(record) + "\n")
+        self._plans.flush()
+        self.event("plan", index=self.count)
+
+    def _map_back(self, plan: Plan) -> Plan:
+        """The plan of the original problem, through every compilation."""
         for result in reversed(self._compiled):
             if result.plan_back_conversion is not None:
                 plan = result.plan_back_conversion(plan)
@@ -130,29 +153,7 @@ class Run:
                 plan = plan.replace_action_instances(result.map_back_action_instance)
             else:
                 raise UPLabWorkerError("A compiler gave no way to map plans back")
-        key = canonical_plan(plan)
-        if key in self._seen:
-            return
-        self._seen.add(key)
-        self.count += 1
-        length: int | None = None
-        if isinstance(plan, SequentialPlan):
-            length = len(plan.actions)
-        elif isinstance(plan, TimeTriggeredPlan):
-            length = len(plan.timed_actions)
-        record = {
-            "index": self.count,
-            "file": f"plans/{self.count:05d}.plan",
-            "wall_time": round(wall, 6),
-            "cpu_time": round(cpu, 6),
-            "claimed_cost": None,
-            "length": length,
-            "kind": plan.kind.name,
-        }
-        write_plan(plan, self.dir / record["file"])
-        self._plans.write(json.dumps(record) + "\n")
-        self._plans.flush()
-        self.event("plan", index=self.count)
+        return plan
 
     def _timeout(self) -> float | None:
         limit = (self.run.get("limits") or {}).get("time")
@@ -210,18 +211,7 @@ class Run:
         request = self.run["request"]
         mode = request["mode"]
         if mode == "planset" and isinstance(engine, PlanSetPlannerMixin):
-            result = engine.get_plan_set(
-                problem,
-                request.get("k"),
-                quality_bound=request.get("quality_bound"),
-                diversity=request.get("diversity"),
-                timeout=self._timeout(),
-                on_plan=self.add_plan,
-            )
-            for plan in result.plans:
-                self.add_plan(plan)
-            self.out["plans"]["claimed_complete"] = result.complete
-            return self._report(result)
+            return self._plan_set(engine, problem)
         if mode in ("anytime", "planset") and isinstance(engine, AnytimePlannerMixin):
             return self._anytime(engine, problem)
         if mode in ("oneshot", "planset") and isinstance(engine, OneshotPlannerMixin):
@@ -232,21 +222,40 @@ class Run:
             f"Engine '{self.out['engine']['name']}' cannot be used in mode '{mode}'"
         )
 
+    def _plan_set(
+        self, engine: PlanSetPlannerMixin, problem: AbstractProblem
+    ) -> Status:
+        request = self.run["request"]
+        result = engine.get_plan_set(
+            problem,
+            request.get("k"),
+            quality_bound=request.get("quality_bound"),
+            diversity=request.get("diversity"),
+            timeout=self._timeout(),
+            on_plan=self.add_plan,
+        )
+        for plan in result.plans:
+            self.add_plan(plan)
+        self.out["plans"]["claimed_complete"] = result.complete
+        return self._report(result)
+
     def _set_status(self, status: Status) -> None:
         """Maps the engine's UP status, and the plans it gave, to the run status."""
         run_status = STATUS_OF_UP_STATUS.get(status)
         if run_status == "UNSOLVABLE" and self.count:
             run_status = None  # it found plans after all
-        if run_status is not None:
-            self.out["status"] = run_status
-            if run_status in ("ERROR", "UNSUPPORTED"):
-                messages = [m["message"] for m in self.out["engine"]["log_messages"]]
-                self.out["error"] = "\n".join(messages)[-4000:] or status.name
-        elif self.count:
-            self.out["status"] = "SOLVED"
-        else:
-            self.out["status"] = "ERROR"
-            self.out["error"] = f"The engine reported {status.name} without a plan"
+        if run_status is None:
+            run_status = "SOLVED" if self.count else "ERROR"
+        self.out["status"] = run_status
+        if run_status in ("ERROR", "UNSUPPORTED"):
+            self.out["error"] = self._error(status)
+
+    def _error(self, status: Status) -> str:
+        """The engine's log messages, else what it reported."""
+        if status not in STATUS_OF_UP_STATUS:
+            return f"The engine reported {status.name} without a plan"
+        messages = [m["message"] for m in self.out["engine"]["log_messages"]]
+        return "\n".join(messages)[-4000:] or status.name
 
     def _plan(self, step: Step, problem: AbstractProblem) -> None:
         cls = engine_class(step["engine"])

@@ -348,7 +348,7 @@ def test_python_factory(tmp_path: Path) -> None:
     assert result["status"] == "SOLVED" and result["problem"]["actions"] == 3
     assert (
         tmp_path / "plans/00001.plan"
-    ).read_text() == "step_1()\nstep_2()\nstep_3()\n"
+    ).read_text() == "step_1\nstep_2\nstep_3\n"  # as UP prints actions
     assert len(valid_plans(tmp_path, make_problem(3))) == 1
 
 

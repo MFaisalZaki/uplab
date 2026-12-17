@@ -6,6 +6,7 @@ from typing import Any
 import typer
 from unified_planning.exceptions import UPException
 
+from up_lab.config import UPLabError
 from up_lab.experiment import Experiment
 
 
@@ -135,6 +136,24 @@ def serve(
 ) -> None:
     """Serve the store as a SPARQL endpoint."""
     _open(experiment, exp_dir).serve(host, port)
+
+
+@app.command()
+def mcp(
+    folder: Path = typer.Argument(Path(), help="folder holding the experiments"),
+) -> None:
+    """Serve the experiments under a folder to an LLM over MCP (stdio).
+
+    Read-only: list experiments, their status and tables, SPARQL queries, and
+    Python analyses with figures. Needs the extra: pip install 'up-lab[mcp]'.
+    """
+    try:
+        from up_lab.mcp_server import serve
+    except ImportError as error:
+        raise UPLabError(
+            "uplab mcp needs the extra: pip install 'up-lab[mcp]'"
+        ) from error
+    serve(folder)
 
 
 @app.command(name="all")

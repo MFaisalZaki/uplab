@@ -24,6 +24,8 @@ dependencies = [
 [project.optional-dependencies]
 notebook = ["marimo"]
 serve = ["oxigraph"]
+# `uplab mcp`: an MCP server for analysing results with an LLM
+mcp = ["mcp>=2.3", "matplotlib>=3.10", "numpy>=2"]
 
 [project.scripts]
 uplab = "up_lab.cli:app"

@@ -18,6 +18,8 @@ dev = [
     "vulture",
     "pre-commit",
     "deptry",
+    "mcp>=2.3",
+    "matplotlib>=3.10",
 ]
 
 [tool.uv]
@@ -59,7 +61,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.mccabe]
-max-complexity = 10
+max-complexity = 7
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S104", "S311", "S324", "E501", "PLR", "PLW1510", "C90"]

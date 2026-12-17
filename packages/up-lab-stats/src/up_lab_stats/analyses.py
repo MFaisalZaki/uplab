@@ -306,17 +306,32 @@ def shapley(
     :param exact: Up to this many players all coalitions are enumerated.
     :return: The (estimated) Shapley value of each player.
     """
-    n = len(players)
+    if len(players) <= exact:
+        return {player: _exact_shapley(players, player, value) for player in players}
+    return _sampled_shapley(players, value, samples, seed)
+
+
+def _exact_shapley(
+    players: Sequence[str], player: str, value: Callable[[frozenset[str]], float]
+) -> float:
+    """The player's marginal contribution, weighted over every coalition."""
+    n, others = len(players), [other for other in players if other != player]
+    total = 0.0
+    for size in range(n):
+        weight = math.factorial(size) * math.factorial(n - size - 1)
+        for subset in map(frozenset, combinations(others, size)):
+            total += weight * (value(subset | {player}) - value(subset))
+    return total / math.factorial(n)
+
+
+def _sampled_shapley(
+    players: Sequence[str],
+    value: Callable[[frozenset[str]], float],
+    samples: int,
+    seed: int,
+) -> dict[str, float]:
+    """Marginal contributions averaged over random joining orders."""
     phi = dict.fromkeys(players, 0.0)
-    if n <= exact:
-        for player in players:
-            others = [other for other in players if other != player]
-            for size in range(n):
-                weight = math.factorial(size) * math.factorial(n - size - 1)
-                for subset in map(frozenset, combinations(others, size)):
-                    gain = value(subset | {player}) - value(subset)
-                    phi[player] += weight * gain / math.factorial(n)
-        return phi
     rng, order = random.Random(seed), list(players)  # noqa: S311 sampling, not crypto
     for _ in range(samples):
         rng.shuffle(order)

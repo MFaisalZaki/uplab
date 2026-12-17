@@ -33,6 +33,16 @@ class PlanSetGenerationResult(Result):
         return self.status != PlanGenerationResultStatus.INTERMEDIATE
 
 
+def _check_support(engine: Engine, problem: AbstractProblem) -> None:
+    """As unified_planning's planner mixins check a problem before solving."""
+    if engine.skip_checks or engine.supports(problem.kind):
+        return
+    msg = f"We cannot establish whether {engine.name} can solve this problem!"
+    if engine.error_on_failed_checks:
+        raise UPUsageError(msg)
+    warn(msg, stacklevel=3)
+
+
 class PlanSetPlannerMixin(ABC):
     """
     Base class that must be extended by an
@@ -72,12 +82,7 @@ class PlanSetPlannerMixin(ABC):
         :return: the `PlanSetGenerationResult` created by the planner.
         """
         assert isinstance(self, Engine)  # noqa: S101 as in unified_planning mixins
-        if not self.skip_checks and not self.supports(problem.kind):
-            msg = f"We cannot establish whether {self.name} can solve this problem!"
-            if self.error_on_failed_checks:
-                raise UPUsageError(msg)
-            else:
-                warn(msg, stacklevel=2)
+        _check_support(self, problem)
         if k is not None and k < 1:
             raise UPUsageError("The number of plans must be positive!")
         if quality_bound is not None and quality_bound < 1:

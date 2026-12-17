@@ -48,26 +48,38 @@ def _domain_prefixes(domains: dict[str, str]) -> dict[str, str]:
     return prefixes
 
 
-def _directory_tasks(root: Path, directory: Path, files: list[str]) -> list[RawTask]:
-    """The PDDL/HDDL tasks of one directory."""
+def _pddl_files(files: list[str]) -> tuple[dict[str, str], dict[str, str]]:
+    """The PDDL/HDDL files by stem, and those of them that are domains."""
     names = {Path(f).stem: f for f in files if f.endswith(PDDL_SUFFIXES)}
     domains = {stem: f for stem, f in names.items() if "domain" in stem.lower()}
+    return names, domains
+
+
+def _directory_tasks(root: Path, directory: Path, files: list[str]) -> list[RawTask]:
+    """The PDDL/HDDL tasks of one directory."""
+    names, domains = _pddl_files(files)
     shared, prefixes = _shared_domain(names, domains), _domain_prefixes(domains)
     rel = directory.relative_to(root)
+    domain = _domain_name(root, directory)
     tasks = []
     for stem in sorted(set(names) - set(domains), key=natural):
         domain_file = _own_domain(stem, prefixes) or shared
         if domain_file is not None:
-            tasks.append(
-                {
-                    "domain": _domain_name(root, directory),
-                    "problem": stem,
-                    "format": "pddl",
-                    "domain_file": (rel / domain_file).as_posix(),
-                    "problem_file": (rel / names[stem]).as_posix(),
-                }
-            )
+            paths = (rel / domain_file, rel / names[stem])
+            tasks.append(_pddl_task(domain, stem, *paths))
     return tasks
+
+
+def _pddl_task(
+    domain: str, problem: str, domain_file: Path, problem_file: Path
+) -> RawTask:
+    return {
+        "domain": domain,
+        "problem": problem,
+        "format": "pddl",
+        "domain_file": domain_file.as_posix(),
+        "problem_file": problem_file.as_posix(),
+    }
 
 
 def pddl_layout(root: Path) -> list[RawTask] | None:

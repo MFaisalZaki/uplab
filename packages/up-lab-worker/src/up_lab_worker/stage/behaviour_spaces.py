@@ -29,6 +29,7 @@ dimension. Only valid plans that are not duplicates are scored.
 """
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -103,17 +104,24 @@ def _utilities(value: dict[str, Any], problem: Any) -> dict[Any, Any]:
     return goals
 
 
+_CONVERTERS: dict[tuple[str, str], Callable[[Any, Any, Any], Any]] = {
+    ("rc", "resources"): _resources,
+    ("ru", "resources"): _resources,
+    ("fn", "functions"): lambda value, _problem, task: _lines(value, task),
+    ("uv", "utility-goals"): lambda value, problem, _task: _utilities(value, problem),
+}
+"""Per dimension key and addinfo field: from its YAML value to what Behaviour
+Spaces takes, given the problem and the task."""
+
+
 def _convert(key: str, addinfo: dict[str, Any], problem: Any, task: Any) -> Any:
     """Turns YAML values into the dimension's addinfo; None when it has no input."""
     addinfo = dict(addinfo)
-    if key in ("rc", "ru") and "resources" in addinfo:
-        addinfo["resources"] = _resources(addinfo["resources"], problem, task)
-        if not addinfo["resources"]:
-            return None
-    if key == "fn" and "functions" in addinfo:
-        addinfo["functions"] = _lines(addinfo["functions"], task)
-    if key == "uv" and "utility-goals" in addinfo:
-        addinfo["utility-goals"] = _utilities(addinfo["utility-goals"], problem)
+    for (dimension, field), convert in _CONVERTERS.items():
+        if dimension == key and field in addinfo:
+            addinfo[field] = convert(addinfo[field], problem, task)
+    if key in ("rc", "ru") and addinfo.get("resources") == []:
+        return None  # no object of the kinds named
     return addinfo
 
 
@@ -144,7 +152,7 @@ def score(run: StageRun) -> StageResult:
         raise ValueError("the task could not be loaded")
     used, dropped = dimensions(run)
     space = BehaviourSpace(run.problem, used)
-    entries = [p for p in run.plans if p.valid and p.duplicate_of is None and p.plan]
+    entries = _scored(run.plans)
     plans = [entry.plan for entry in entries]  # kept alive: cached by identity
     keys = [key for key, _ in used]
     values: dict[str, Any] = {
@@ -154,6 +162,11 @@ def score(run: StageRun) -> StageResult:
         **_indicators(space, plans, run.options.get("kappa", 3)),
     }
     return StageResult(run=values, plans=_behaviours(entries, plans, keys))
+
+
+def _scored(plans: list[PlanEntry]) -> list[PlanEntry]:
+    """The plans scored: valid, read, and not a duplicate of an earlier one."""
+    return [p for p in plans if p.valid and p.duplicate_of is None and p.plan]
 
 
 def _indicators(space: Any, plans: list[Any], kappa: int) -> dict[str, Any]:

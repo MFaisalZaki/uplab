@@ -184,15 +184,25 @@ class RunFiles:
 def _phase_times(result: Result) -> Node:
     phases: dict[str, Any] = dict(result.get("phases") or {})
     times = {
-        f"{prefix}{suffix}": (phases.get(phase) or {}).get(clock)
+        f"{prefix}{suffix}": time
         for prefix, phase in PHASES.items()
-        for suffix, clock in CLOCKS.items()
+        for suffix, time in _clocks(phases.get(phase)).items()
     }
     steps = phases.get("compile") or []
     for suffix, clock in CLOCKS.items():
-        values = [step[clock] for step in steps if step.get(clock) is not None]
-        times[f"compile{suffix}"] = sum(values) if values else None
+        times[f"compile{suffix}"] = _total(step.get(clock) for step in steps)
     return times
+
+
+def _clocks(times: dict[str, Any] | None) -> dict[str, Any]:
+    """A phase's wall and CPU times by property suffix."""
+    return {suffix: (times or {}).get(clock) for suffix, clock in CLOCKS.items()}
+
+
+def _total(values: Any) -> float | None:
+    """The sum of the known values, ``None`` when none is known."""
+    known = [v for v in values if v is not None]
+    return sum(known) if known else None
 
 
 def _metric_nodes(owner: list[Any], sources: dict[str, dict[str, Any]]) -> list[Node]:

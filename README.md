@@ -107,6 +107,40 @@ plans.groupby(["domain", "variant"])["cost"].mean()
 The files behind them stay in `runs/<run-id>/`: `plans/*.plan`,
 `stdout.log`, `stderr.log`, `events.jsonl`, `result.json`, `validation.json`.
 
+A plan's `cost` is the value of the problem's quality metric as Unified
+Planning's plan validator computes it, or the plan's length when the problem
+has no metric. Invalid plans, and plans no validator could check, have no
+cost.
+
+## Analysing results with an LLM
+
+`uplab mcp <folder>` serves every experiment under a folder to an LLM over
+MCP (stdio). It needs the extra:
+
+```sh
+pip install 'up-lab[mcp]'
+claude mcp add up-lab -- uplab mcp ~/experiments    # Claude Code
+```
+
+Its tools only read results; it never resolves, builds, runs or collects:
+
+| Tool | What it does |
+|---|---|
+| `list_experiments` | the resolved experiments under the folder, their runs per outcome, whether they are collected |
+| `experiment_status` | an experiment's configuration and the state of every stage |
+| `describe_tables` | the rows and columns of `runs`, `plans`, `tasks`, `metrics` |
+| `get_table` | rows of a table as CSV, with chosen columns and a pandas filter |
+| `list_queries`, `run_sparql` | the built-in SPARQL queries, and any query on the store |
+| `run_python` | Python the LLM writes, run in its own process, returning what it prints and its figures |
+
+`run_python` sees the four tables as DataFrames and `pd`, `np`, `plt`,
+`query(sparql)` and `save_table(df, name)`. It is how the LLM draws figures
+and builds tables for a paper: each open matplotlib figure is returned as an
+image and saved as PNG and PDF, and `save_table` writes CSV and LaTeX. Each
+analysis is kept in `<exp-dir>/analysis/<time>/` with its code, so it can be
+rerun. The code runs on your machine with your permissions: only connect
+the server to an LLM client you control.
+
 ## Adding a planner
 
 A planner is anything `uv pip install` accepts that registers a UP engine:
@@ -380,7 +414,8 @@ uv run pre-commit install    # checks on commit; tests before push
 uv run pytest
 ```
 
-Each commit runs ruff (lint and format), mypy, basedpyright and a complexity
-gate (no function above radon rank B, checked with xenon). A push also runs
+Each commit runs ruff (lint and format, with no function above cyclomatic
+complexity 7), mypy, basedpyright, deptry and a complexity gate (no function
+above radon rank B, checked with xenon). A push also runs
 the tests, which must cover at least 80% of the code. The GitHub workflow
 `.github/workflows/checks.yml` runs the same checks.

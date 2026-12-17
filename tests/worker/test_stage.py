@@ -5,7 +5,8 @@ from typing import Any
 
 from unified_planning.shortcuts import BoolType, Fluent, Object, Problem, UserType
 
-from up_lab_worker.stage import StageRun, group_id, substitute
+from up_lab_worker.placeholders import run_values, substitute
+from up_lab_worker.stage import StageRun, group_id
 from up_lab_worker.stage.behaviour_spaces import dimensions, objects_of_kinds
 
 RUN: Any = {
@@ -20,6 +21,7 @@ RUN: Any = {
     "request": {"name": "k5", "k": 5, "quality_bound": 1.5},
     "variant": {"name": "v"},
 }
+VALUES = run_values(RUN["task"], RUN["variant"], RUN["request"], RUN["seed"])
 
 
 def test_substitute_keeps_types_and_marks_missing_values() -> None:
@@ -32,7 +34,7 @@ def test_substitute_keeps_types_and_marks_missing_values() -> None:
         "label": "seed ${seed} of ${variant.name}",
         "plain": "${not a placeholder",
     }
-    assert substitute(options, RUN) == {
+    assert substitute(options, VALUES) == {
         "k": 5,
         "bound": [1.5, 2],
         "resources": {"kinds": ["truck"]},
@@ -62,7 +64,17 @@ def _problem() -> Problem:
 
 def _run(options: dict[str, Any], tmp_path: Path) -> StageRun:
     run = dict(RUN, task=dict(RUN["task"], domain_file=str(tmp_path / "domain.pddl")))
-    return StageRun("bs", substitute(options, run), run, tmp_path, _problem(), [])  # type: ignore[arg-type]
+    return StageRun(
+        "bs",
+        substitute(
+            options,
+            run_values(run["task"], run["variant"], run["request"], run["seed"]),
+        ),
+        run,
+        tmp_path,
+        _problem(),
+        [],
+    )  # type: ignore[arg-type]
 
 
 def test_objects_by_type_or_by_initial_unary_predicate() -> None:

@@ -328,8 +328,9 @@ validation.
 }
 ```
 
-`valid` is `null` when no validator applies. `cost` is recomputed from the
-problem's quality metric (plan length when there is none). `parsed` holds
+`valid` is `null` when no validator applies. `cost` is the value of the
+problem's quality metric from Unified Planning's plan validator (plan length
+when the problem has none); it is `null` for invalid and unvalidated plans. `parsed` holds
 the output of log-parser plugins. In the record, the values of `parsed` are
 `uplab:Metric`s of the run with `metricSource` `parsed`.
 
@@ -365,7 +366,9 @@ the stage's name.
   limits), removes any process it left behind, measures resources with
   `resource.getrusage(RUSAGE_CHILDREN)`, and writes `result.json`. Modules:
   `process` (running and measuring), `classify` (status from what the
-  solving process reported), `files` (atomic JSON writes), `machine`,
+  solving process reported), `files` (atomic JSON writes), `placeholders`
+  (`${…}` substitution, shared by planner parameters and stage options),
+  `machine`,
   `problems` (loading tasks, shared with `collect`), `schema`.
 - `up_lab_worker.solve`: loads the problem, checks `supports(problem.kind)`,
   runs the pipeline, appends plans and events as they arrive, writes
@@ -385,7 +388,7 @@ the stage's name.
   in, problem and plans as UP objects, validation results), calls the
   function and writes `runs/<run-id>/stages/<name>/result.json` atomically.
   `up_lab_worker.stage` is the API stage functions import (`StageRun`,
-  `StageResult`, `PlanEntry`, `per_plan`, `substitute`, `group_id`);
+  `StageResult`, `PlanEntry`, `per_plan`, `group_id`);
   `up_lab_worker.stage.behaviour_spaces:score` is the built-in
   `behaviour-spaces` stage.
 
@@ -441,6 +444,8 @@ timestamped; plans not reported are stamped when the call returns.
 | `notebook` | results | `write_notebook(exp_dir) -> Path` |
 | `export` | results | `tables(exp_dir) -> dict[str, DataFrame]`, `export(exp_dir) -> list[Path]` |
 | `serve` | results | `serve(exp_dir, host, port)` |
+| `mcp_server` | results | `uplab mcp <folder>`: `make_server(root)`, read-only tools over every experiment under the folder (extra `mcp`) |
+| `mcp_runner` | results | runs `run_python` code in its own process with the tables loaded; saves figures and tables to `analysis/<time>/` |
 
 ### Plugins
 

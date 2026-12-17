@@ -87,21 +87,31 @@ def empty_result(run: dict[str, Any]) -> Result:
     }
 
 
+def _log_limit(run_dir: Path, wall_time: float, kind: str) -> None:
+    record = {"t": round(wall_time, 6), "event": "limit", "kind": kind}
+    with open(run_dir / "events.jsonl", "a", encoding="utf-8") as events:
+        events.write(json.dumps(record) + "\n")
+
+
+def _phases(solve: SolveOutput, plans: list[dict[str, Any]]) -> Any:
+    phases = solve["phases"]
+    return {
+        "parse": phases["parse"],
+        "compile": phases["compile"] or [],
+        "solve": phases["solve"],
+        "first_plan": _stamp(plans[0]) if plans else None,
+        "last_plan": _stamp(plans[-1]) if plans else None,
+    }
+
+
 def _result(
     run: RunSpec, solve: SolveOutput, measured: Measurement, run_dir: Path
 ) -> Result:
     outcome = classify(solve, measured, _tail(run_dir / "stderr.log"))
     if outcome.limit_hit is not None:
-        record = {
-            "t": round(measured.wall_time, 6),
-            "event": "limit",
-            "kind": outcome.limit_hit,
-        }
-        with open(run_dir / "events.jsonl", "a", encoding="utf-8") as events:
-            events.write(json.dumps(record) + "\n")
+        _log_limit(run_dir, measured.wall_time, outcome.limit_hit)
     plans = _plan_records(run_dir)
     code = measured.returncode
-    phases = solve["phases"]
     return {
         **empty_result(cast(dict[str, Any], run)),
         "status": outcome.status,
@@ -116,13 +126,7 @@ def _result(
             "cpu_time": round(measured.cpu_time, 3),
             "peak_memory_mb": round(measured.peak_memory_mb, 1),
         },
-        "phases": {
-            "parse": phases["parse"],
-            "compile": phases["compile"] or [],
-            "solve": phases["solve"],
-            "first_plan": _stamp(plans[0]) if plans else None,
-            "last_plan": _stamp(plans[-1]) if plans else None,
-        },
+        "phases": _phases(solve, plans),
         "problem": solve["problem"],
         "plans": {**solve["plans"], "count": len(plans)},
         "engine": {

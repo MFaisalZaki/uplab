@@ -84,11 +84,16 @@ def _agile(row: Row, covered: bool, base: float | None) -> float | None:
     if not covered:
         return 0.0
     time = row["first"] if row["first"] is not None else row["cpu"]
-    if time is not None and time <= 1:
+    if time is None:
+        return None
+    if time <= 1:
         return 1.0
-    if time is not None and base is not None and base > 1:
-        return max(0.0, 1 - math.log(time) / math.log(base))
-    return None
+    return None if base is None or base <= 1 else _log_score(time, base)
+
+
+def _log_score(time: float, base: float) -> float:
+    """``1 - log(t) / log(T)``, at least 0: the IPC agile score."""
+    return max(0.0, 1 - math.log(time) / math.log(base))
 
 
 def _par10(row: Row, covered: bool) -> float | None:

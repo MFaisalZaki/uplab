@@ -4,7 +4,7 @@ import re
 from collections.abc import Hashable, Iterator
 from fractions import Fraction
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from unified_planning.exceptions import UPException
 from unified_planning.model import AbstractProblem, FNode, Problem
@@ -29,26 +29,24 @@ def _number(value: Fraction) -> str:
     return text if Fraction(text) == value else str(value)
 
 
-def _action(instance: ActionInstance) -> str:
-    args = []
-    for param in instance.actual_parameters:
-        if param.is_object_exp():
-            args.append(param.object().name)
-        elif param.is_bool_constant():
-            args.append("true" if param.bool_constant_value() else "false")
-        else:
-            args.append(str(param))
-    return f"{instance.action.name}({', '.join(args)})"
+def plan_actions(plan: Plan) -> list[ActionInstance] | None:
+    """
+    :param plan: a plan.
+    :return: its action instances in order (by start time for a
+        time-triggered plan), ``None`` for other plan kinds.
+    """
+    if isinstance(plan, SequentialPlan):
+        return list(plan.actions)
+    if isinstance(plan, TimeTriggeredPlan):
+        return [instance for _, instance, _ in plan.timed_actions]
+    return None
 
 
 def _expressible(plan: Plan) -> bool:
-    if isinstance(plan, SequentialPlan):
-        instances = plan.actions
-    elif isinstance(plan, TimeTriggeredPlan):
-        instances = [instance for _, instance, _ in plan.timed_actions]
-    else:
-        return False
-    return all(i.agent is None and i.motion_paths is None for i in instances)
+    instances = plan_actions(plan)
+    return instances is not None and all(
+        i.agent is None and i.motion_paths is None for i in instances
+    )
 
 
 def plan_lines(plan: Plan) -> list[str]:
@@ -59,17 +57,17 @@ def plan_lines(plan: Plan) -> list[str]:
     :return: One line per action, or the lines of `str(plan)` for plan kinds
         the format cannot express.
     """
-    if isinstance(plan, SequentialPlan) and _expressible(plan):
-        return [_action(instance) for instance in plan.actions]
-    if not isinstance(plan, TimeTriggeredPlan) or not _expressible(plan):
+    if not _expressible(plan):
         return str(plan).splitlines()
-    lines = []
-    for start, instance, duration in sorted(
-        plan.timed_actions, key=lambda x: (x[0], _action(x[1]))
-    ):
-        line = f"{_number(start)}: {_action(instance)}"
-        lines.append(line if duration is None else f"{line} [{_number(duration)}]")
-    return lines
+    if isinstance(plan, SequentialPlan):
+        return [str(instance) for instance in plan.actions]
+    timed = cast(TimeTriggeredPlan, plan).timed_actions
+    return [_timed_line(*t) for t in sorted(timed, key=lambda t: (t[0], str(t[1])))]
+
+
+def _timed_line(start: Fraction, instance: ActionInstance, duration: Any) -> str:
+    line = f"{_number(start)}: {instance}"
+    return line if duration is None else f"{line} [{_number(duration)}]"
 
 
 def canonical_plan(plan: Plan) -> Hashable:
@@ -106,7 +104,8 @@ def _argument(problem: Problem, parameter: Any, text: str) -> FNode:
     return manager.Real(Fraction(text))
 
 
-def _read_action(problem: Problem, text: str, where: str) -> ActionInstance:
+def _split(problem: Problem, text: str, where: str) -> tuple[Any, list[str]]:
+    """The action a line names, and its argument texts."""
     match = _ACTION.match(text.strip())
     if match is None:
         raise UPPlanFileError(f"{where}: cannot parse '{text}'")
@@ -117,12 +116,17 @@ def _read_action(problem: Problem, text: str, where: str) -> ActionInstance:
     names = [a.strip() for a in arguments.split(",")] if arguments else []
     if len(names) != len(action.parameters):
         raise UPPlanFileError(f"{where}: wrong number of arguments for '{name}'")
+    return action, names
+
+
+def _read_action(problem: Problem, text: str, where: str) -> ActionInstance:
+    action, names = _split(problem, text, where)
     params = []
     for parameter, arg in zip(action.parameters, names, strict=True):
         try:
             params.append(_argument(problem, parameter, arg))
         except (UPException, KeyError, ValueError, ZeroDivisionError) as error:
-            message = f"{where}: bad argument '{arg}' for '{name}'"
+            message = f"{where}: bad argument '{arg}' for '{action.name}'"
             raise UPPlanFileError(message) from error
     try:
         return ActionInstance(action, tuple(params))
@@ -181,15 +185,22 @@ def read_plan(problem: AbstractProblem, path: str | Path) -> Plan:
         raise UPPlanFileError(
             f"{path}: plans of {type(problem).__name__} are not readable"
         )
-    sequential: list[ActionInstance] = []
-    timed: list[TimedAction] = []
-    for action in _read_actions(problem, path):
-        if isinstance(action, tuple):
-            timed.append(action)
-        else:
-            sequential.append(action)
-    if timed and sequential:
+    return _assemble(problem, path, list(_read_actions(problem, path)))
+
+
+def _timed(path: str | Path, actions: list[Any]) -> list[TimedAction]:
+    """The timed actions read, if every line is timed."""
+    timed = [a for a in actions if isinstance(a, tuple)]
+    if timed and len(timed) != len(actions):
         raise UPPlanFileError(f"{path}: mixes timed and untimed actions")
-    if timed or (not sequential and problem.kind.has_continuous_time()):
+    return timed
+
+
+def _assemble(
+    problem: Problem, path: str | Path, actions: list[ActionInstance | TimedAction]
+) -> Plan:
+    """The plan of the lines read: time-triggered if they are timed."""
+    timed = _timed(path, actions)
+    if timed or (not actions and problem.kind.has_continuous_time()):
         return TimeTriggeredPlan(timed, problem.environment)
-    return SequentialPlan(sequential, problem.environment)
+    return SequentialPlan(cast(list[ActionInstance], actions), problem.environment)

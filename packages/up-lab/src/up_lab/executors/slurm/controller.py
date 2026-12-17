@@ -52,18 +52,24 @@ class Watch:
     def survey(self, ledger: Ledger, pilot: Pilot) -> States:
         """:return: the state of every item of every stage now."""
         tasks = ledger.tasks()
-        asked = [task for task in tasks if task not in self.ended]
-        found = pilot.states(asked) if asked else {}
-        live = set()
-        for task, state in found.items():
-            if not ended(state):
-                live.add(task)
-            elif record_stop(self.exp_dir, *tasks[task], state):
-                print(f"{tasks[task][0]} {tasks[task][1]}: Slurm stopped it ({state})")
-        self.ended.update(set(asked) - live)
+        found = self._poll(tasks, pilot)
+        live = {task for task, state in found.items() if not ended(state)}
+        for task in set(found) - live:
+            self._ended(*tasks[task], found[task])
+        self.ended.update(set(found) - live)
         self.tracker.live = {tasks[task] for task in live}
         self.tracker.attempts = ledger.attempts()
         return survey(self.exp_dir, self.found, self.tracker, self.layout)
+
+    def _poll(self, tasks: dict[str, tuple[str, str]], pilot: Pilot) -> dict[str, str]:
+        """The ``sacct`` states of the tasks not known to have ended."""
+        asked = [task for task in tasks if task not in self.ended]
+        return pilot.states(asked) if asked else {}
+
+    def _ended(self, stage: str, item: str, state: str) -> None:
+        """An array task that ended: recorded if Slurm stopped it at a limit."""
+        if record_stop(self.exp_dir, stage, item, state):
+            print(f"{stage} {item}: Slurm stopped it ({state})")
 
 
 def _queued(states: States) -> int:

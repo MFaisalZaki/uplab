@@ -201,6 +201,12 @@ def _duplicates(values: list[Any]) -> list[Any]:
     return sorted({v for v in values if values.count(v) > 1})
 
 
+def _unique(values: list[Any], what: str) -> None:
+    duplicates = _duplicates(values)
+    if duplicates:
+        raise ValueError(f"duplicate {what}: {duplicates}")
+
+
 class ExperimentConfig(_Model):
     """The whole experiment; mirrors ``experiment.yaml``."""
 
@@ -221,11 +227,10 @@ class ExperimentConfig(_Model):
     def _check_names(self) -> "ExperimentConfig":
         sections = ("benchmarks", "planners", "variants", "requests", "reports")
         for section in (*sections, "stages"):
-            duplicates = _duplicates([item.name for item in getattr(self, section)])
-            if duplicates:
-                raise ValueError(f"duplicate names in {section}: {duplicates}")
-        if _duplicates(self.seeds):
-            raise ValueError("duplicate seeds")
+            _unique(
+                [item.name for item in getattr(self, section)], f"names in {section}"
+            )
+        _unique(self.seeds, "seeds")
         planners = {planner.name for planner in self.planners}
         unknown = [v for v in self.variants if v.planner not in planners]
         if unknown:
@@ -270,6 +275,13 @@ def _absolute(value: str, base: Path) -> str:
     return str((base / Path(value).expanduser()).resolve())
 
 
+def _resolve_benchmark(benchmark: "BenchmarkConfig", root: Path) -> None:
+    if not is_url(benchmark.source):
+        benchmark.source = _absolute(benchmark.source, root)
+    if benchmark.manifest is not None:
+        benchmark.manifest = _absolute(benchmark.manifest, root)
+
+
 def parse_config(data: Any, base: str | Path | None = None) -> ExperimentConfig:
     """
     Validates a configuration and makes its local paths absolute.
@@ -284,10 +296,7 @@ def parse_config(data: Any, base: str | Path | None = None) -> ExperimentConfig:
         raise UPLabError(f"invalid experiment configuration: {error}") from error
     root = Path(base) if base is not None else Path.cwd()
     for benchmark in config.benchmarks:
-        if not is_url(benchmark.source):
-            benchmark.source = _absolute(benchmark.source, root)
-        if benchmark.manifest is not None:
-            benchmark.manifest = _absolute(benchmark.manifest, root)
+        _resolve_benchmark(benchmark, root)
     for planner in config.planners:
         planner.source = _local(planner.source, root)
     for stage in config.stages:

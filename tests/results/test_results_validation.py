@@ -2,8 +2,7 @@ import json
 from pathlib import Path
 
 import up_lab.records.validation as validation
-from up_lab.records.validation import load_problem, plan_cost, validate_run
-from up_lab_worker.plans import read_plan
+from up_lab.records.validation import validate_run
 
 LONG, SHORT, BAD = "move(a, b)\nmove(b, c)\n", "move(a, c)\n", "move(b, c)\n"
 
@@ -54,7 +53,7 @@ def test_names_used_twice_in_a_domain(make_run, tmp_path: Path):
 def test_invalid_plan(make_run, tmp_path: Path):
     result = validate_run(make_run(tmp_path, "local/route/p1", "bad", plans=[BAD]))
     assert result["plans"][0]["valid"] is False
-    assert result["plans"][0]["cost"] == 1  # still recomputed
+    assert result["plans"][0]["cost"] is None  # UP evaluates valid plans only
     assert result["summary"] == {
         "valid": 0,
         "invalid": 1,
@@ -116,7 +115,9 @@ def test_log_parser_keyed_by_engine(make_run, tmp_path: Path, monkeypatch):
 
 
 def test_plan_cost_python_problem(make_run, tmp_path: Path):
-    run_dir = make_run(tmp_path, "local/route/p1", "good", plans=[SHORT])
-    task = json.loads((run_dir / "run.json").read_text())["task"]
-    problem = load_problem(task)
-    assert plan_cost(problem, read_plan(problem, run_dir / "plans/00001.plan")) == 5
+    run_dir = make_run(tmp_path, "local/route/p1", "good", plans=[SHORT, BAD])
+    result = validate_run(run_dir)
+    assert [(p["valid"], p["cost"]) for p in result["plans"]] == [
+        (True, 5),
+        (False, None),
+    ]

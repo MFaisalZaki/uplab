@@ -200,22 +200,25 @@ def _read(path: Path) -> dict | None:
         return None
 
 
+_BUILTIN_OUTPUTS = {PLAN: "result.json", VALIDATE: "validation.json"}
+"""The file of a run whose presence means a built-in stage is done for it."""
+
+
+def _output_path(exp_dir: Path, stage: Stage, item: str) -> Path:
+    if stage.over == "group":
+        return exp_dir / OUTPUT / stage.name / "groups" / f"{item}.json"
+    return exp_dir / "runs" / item / OUTPUT / stage.name / "result.json"
+
+
 def output_state(exp_dir: Path, stage: Stage, item: str) -> State | None:
     """
     :return: ``done`` or ``failed`` when the item's output is there (and of
         the stage's current definition), else ``None``.
     """
-    if stage.name == PLAN:
-        return "done" if (exp_dir / "runs" / item / "result.json").exists() else None
-    if stage.name == VALIDATE:
-        return (
-            "done" if (exp_dir / "runs" / item / "validation.json").exists() else None
-        )
-    if stage.over == "group":
-        path = exp_dir / OUTPUT / stage.name / "groups" / f"{item}.json"
-    else:
-        path = exp_dir / "runs" / item / OUTPUT / stage.name / "result.json"
-    output = _read(path)
+    if stage.name in _BUILTIN_OUTPUTS:
+        done = (exp_dir / "runs" / item / _BUILTIN_OUTPUTS[stage.name]).exists()
+        return "done" if done else None
+    output = _read(_output_path(exp_dir, stage, item))
     if output is None or output.get("hash") != stage.hash:
         return None
     return "failed" if output.get("status") == "failed" else "done"

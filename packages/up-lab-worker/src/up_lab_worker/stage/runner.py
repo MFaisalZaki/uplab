@@ -25,6 +25,7 @@ from unified_planning.model import AbstractProblem
 from unified_planning.shortcuts import get_environment
 
 from up_lab_worker.files import write_json
+from up_lab_worker.placeholders import run_values, substitute
 from up_lab_worker.plans import read_plan
 from up_lab_worker.problems import load_problem
 from up_lab_worker.schema import (
@@ -41,7 +42,6 @@ from up_lab_worker.stage import (
     StageResult,
     StageRun,
     group_id,
-    substitute,
 )
 
 
@@ -122,7 +122,10 @@ def stage_run(spec: StageSpec, run_dir: Path, cache: dict[str, Any]) -> StageRun
     problem = _problem(run, cache)
     return StageRun(
         stage=spec["name"],
-        options=substitute(spec["options"], run),
+        options=substitute(
+            spec["options"],
+            run_values(run["task"], run["variant"], run["request"], run["seed"]),
+        ),
         run=run,
         run_dir=run_dir,
         problem=problem,
