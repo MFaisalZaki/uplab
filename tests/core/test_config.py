@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pytest
 import yaml
+from conftest import raw_config
 from unified_planning.exceptions import UPException
 
-from conftest import raw_config
 from up_lab.config import UPLabError, dump_config, load_config, parse_config
 
 

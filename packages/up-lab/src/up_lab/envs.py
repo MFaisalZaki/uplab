@@ -10,17 +10,17 @@ import subprocess
 import sys
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Dict, List
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
 from up_lab.config import PlannerConfig, UPLabError
+from up_lab.model import PlannerLock
 
 WORKER = "up-lab-worker"
 STAMP = "uplab-env.json"
 
 
-def worker_requirement() -> List[str]:
+def worker_requirement() -> list[str]:
     """
     The pip arguments installing the same ``up-lab-worker`` as the one the
     orchestrator runs with: its local directory or VCS commit when it was
@@ -56,7 +56,7 @@ def _uv(*args: str) -> str:
     return _run("uv", *args)
 
 
-def _install(planner: PlannerConfig, env_dir: Path, requirements: List[str]) -> str:
+def _install(planner: PlannerConfig, env_dir: Path, requirements: list[str]) -> str:
     """
     Creates the environment and installs the requirements into it.
 
@@ -87,7 +87,7 @@ def _install(planner: PlannerConfig, env_dir: Path, requirements: List[str]) -> 
     return _run(python, "-m", "pip", "freeze", "--all")
 
 
-def _packages(freeze: str) -> Dict[str, str]:
+def _packages(freeze: str) -> dict[str, str]:
     packages = {}
     for line in freeze.splitlines():
         for separator in ("==", " @ "):
@@ -98,7 +98,9 @@ def _packages(freeze: str) -> Dict[str, str]:
     return packages
 
 
-def build_env(planner: PlannerConfig, exp_dir: Path, force: bool = False) -> Dict:
+def build_env(
+    planner: PlannerConfig, exp_dir: Path, force: bool = False
+) -> PlannerLock:
     """
     Creates ``<exp-dir>/envs/<planner>`` and installs the planner and the
     worker into it. An environment built from the same inputs is kept.
@@ -117,14 +119,14 @@ def build_env(planner: PlannerConfig, exp_dir: Path, force: bool = False) -> Dic
     ).hexdigest()
     stamp = env_dir / STAMP
     if not force and stamp.is_file() and python.exists():
-        entry: Dict[str, Any] = json.loads(stamp.read_text())
-        if entry.get("inputs_sha256") == inputs:
-            return entry
+        kept: PlannerLock = json.loads(stamp.read_text())
+        if kept.get("inputs_sha256") == inputs:
+            return kept
     if env_dir.exists():
         shutil.rmtree(env_dir)
     env_dir.parent.mkdir(parents=True, exist_ok=True)
     freeze = _install(planner, env_dir, [*planner.source, *worker])
-    entry = {
+    entry: PlannerLock = {
         "python": str(python),
         "source": planner.source,
         "freeze_sha256": hashlib.sha256(freeze.encode()).hexdigest(),

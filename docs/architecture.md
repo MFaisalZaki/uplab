@@ -23,8 +23,8 @@ schema.
 
 | Distribution | Module | Depends on | Role |
 |---|---|---|---|
-| `up-lab-worker` | `up_lab_worker` | `unified-planning` only (otherwise stdlib) | Installed into every planner environment. Plan-set mixin, in-environment runner, record schema constants. |
-| `up-lab` | `up_lab` | `up-lab-worker`, pydantic, PyYAML, typer, pluggy, submitit, pyoxigraph, pandas, seaborn | Orchestrator and CLI `uplab`. |
+| `up-lab-worker` | `up_lab_worker` | `unified-planning` only (otherwise stdlib) | Installed into every planner environment. Plan-set mixin, in-environment runner, the `run.json`/`result.json` schema (`up_lab_worker.schema`, TypedDicts shared with `up_lab`). |
+| `up-lab` | `up_lab` | `up-lab-worker`, pydantic, PyYAML, typer, pluggy, slurmpilot, pyoxigraph, pandas, seaborn | Orchestrator and CLI `uplab`. |
 | `up-lab-stats` | `up_lab_stats` | `up-lab`, scipy | Plugin (entry point only, never imported by `up_lab`): planner-comparison analyses, their queries and the `anytime` renderer. Its terms are in `up_lab_stats/vocab.ttl`. |
 
 ## Vocabulary
@@ -48,6 +48,7 @@ uplab status    counts by state
 uplab collect   validate plans, write validation.json + record.jsonld, load the store
 uplab analyze   run analysis plugins, each into its own named graph
 uplab report    saved SPARQL queries -> CSV / LaTeX / PDF, optional HTML
+uplab export    flat CSV tables of runs, plans, tasks and engine metrics
 uplab notebook  marimo notebook on the store
 uplab serve     SPARQL endpoint (Oxigraph server)
 ```
@@ -64,9 +65,10 @@ Defaults to `experiments/<name>` next to the experiment YAML.
   envs/<planner>/     uv virtual environments
   runs/index.jsonl    one line per run: run_id + coordinates
   runs/<run-id>/      see "Run directory"
-  slurm/              submitit folder and ledger.json
+  slurm/              ledger.json, jobs/<job-name>/ (script, logs), src/
   store/              Oxigraph store (rebuildable)
   reports/            report outputs
+  exports/            runs.csv, plans.csv, tasks.csv, metrics.csv
 ```
 
 ## Configuration (`experiment.yaml`)
@@ -108,7 +110,7 @@ requests:
 seeds: [0]
 limits: {time: 300, memory_mb: 4096, cores: 1}
 executor:
-  kind: local                       # local | slurm | <executor plugin name>
+  kind: local                       # local | slurm
   workers: 4                        # local
   slurm:
     partition: null
@@ -122,7 +124,8 @@ executor:
     controller_time: 1440           # minutes; the controller resubmits itself before this
     time_headroom: 600              # seconds added to the Slurm limit
     memory_headroom_mb: 1024
-    extra: {}                       # passed to sbatch verbatim
+    sbatch_args: []                 # other sbatch options, e.g. ["--constraint=avx2"]
+postprocess: []                     # [{name: <plan processor plugin>, options: {}}]
 analyses: []                        # [{name: <analysis plugin or path.rq>, options: {}}]
 reports: []                         # [{name, query: builtin:<name> | plugin:<name> | path.rq, render: <renderer>, options: {}}]
 ```
@@ -316,13 +319,20 @@ validation.
   "validator": "sequential_plan_validator",
   "plans": [{"index": 1, "valid": true, "cost": 11, "length": 11, "duplicate_of": null, "within_bound": null}],
   "summary": {"valid": 1, "invalid": 0, "unvalidated": 0, "distinct_valid": 1, "best_cost": 11},
-  "parsed": {}
+  "parsed": {},
+  "postprocess_config": [{"name": "distinct-actions", "options": {}}],
+  "postprocess": {"distinct-actions": {"run": {}, "plans": {"1": {"count": 3}}}}
 }
 ```
 
 `valid` is `null` when no validator applies. `cost` is recomputed from the
 problem's quality metric (plan length when there is none). `parsed` holds
-the output of log-parser plugins.
+the output of log-parser plugins, `postprocess` that of the plan processors
+listed in `postprocess_config`; `collect` validates a run again when that
+list differs from the experiment's. In the record, the values of `parsed`
+and of a processor's `run` are `uplab:Metric`s of the run (`metricSource`
+`parsed` or the processor's name), those of its `plans` `uplab:Metric`s of
+the plan.
 
 ## Worker (`up_lab_worker`)
 
@@ -331,7 +341,12 @@ the output of log-parser plugins.
   `RLIMIT_AS` set from `memory_mb`, redirects stdout/stderr to the log
   files, kills the process group when the wall-clock or CPU time limit is
   reached, measures resources with `resource.getrusage(RUSAGE_CHILDREN)`,
-  and always writes `result.json`.
+  and always writes `result.json`. macOS refuses `RLIMIT_AS`, so there the
+  driver polls the group's resident memory with `ps` every 0.05 s and kills
+  it above `memory_mb` (`MEMOUT`); a fast allocator can overshoot the limit
+  before the next poll. Modules: `process` (limits, measurement), `classify`
+  (status from the measurement), `machine`, `problems` (loading tasks,
+  shared with `collect`), `schema`.
 - `up_lab_worker.solve`: loads the problem, checks `supports(problem.kind)`,
   runs the pipeline, appends plans and events as they arrive, writes
   `solve.json` (its part of the result) at the end. Problems are loaded with
@@ -378,20 +393,24 @@ timestamped; plans not reported are stamped when the call returns.
 |---|---|---|
 | `config` | core | pydantic models; `load_config(path) -> ExperimentConfig` |
 | `plugins`, `hookspecs` | core | `hook(name) -> dict[str, Callable]` merging all plugins |
-| `benchmarks` | core | clone/pin sources, layout detectors, manifest, selection |
+| `model` | core | TypedDicts of `lock.json` and `runs/index.jsonl`; re-exports the worker schema |
+| `benchmarks/` | core | `fetch` (clone and pin sources), `layouts` (detectors), `select` (manifest, selection) |
 | `envs` | core | uv environments, `lock.json` |
 | `build` | core | run matrix, `run.json`, `run.sh`, `runs/index.jsonl` |
-| `executors/local`, `executors/slurm` | core | run pending runs |
+| `executors/local` | core | process pool over pending runs |
+| `executors/slurm/` | core | `pilot` (the only slurmpilot user), `ledger`, `controller` |
 | `experiment` | core | `Experiment` Python API wrapping the steps |
 | `cli` | core | typer app; imports results modules lazily |
-| `validation` | results | validate one run -> `validation.json` |
-| `collect` | results | `collect(exp_dir, jobs=1)` |
+| `records/` | results | `validation` (one run -> `validation.json`), `nodes` (JSON-LD record), `collect(exp_dir, jobs=1)` |
+| `builtin/` | results | built-in plugin: `reference-cost` and `scores` analyses, `figure`, csv/latex/figure renderers |
 | `store` | results | `open_store(exp_dir, read_only=False)`, `query(exp_dir, sparql) -> DataFrame` |
 | `vocab/` | results | `context.jsonld`, `uplab.ttl` |
 | `queries/` | results | built-in `.rq` files |
 | `analysis` | results | `analyze(exp_dir, names=None)` |
 | `reports` | results | `report(exp_dir, names=None, html=False)` |
 | `notebook` | results | `write_notebook(exp_dir) -> Path` |
+| `postprocess` | results | plan processor API (`RunPlans`, `PlanEntry`, `Processed`, `per_plan`), `run_processors` |
+| `export` | results | `tables(exp_dir) -> dict[str, DataFrame]`, `export(exp_dir) -> list[Path]` |
 | `serve` | results | `serve(exp_dir, host, port)` |
 
 ### Plugins
@@ -403,11 +422,11 @@ timestamped; plans not reported are stamped when the call returns.
 | Hook | Callable |
 |---|---|
 | `uplab_benchmark_layouts` | `(root: Path) -> list[dict] | None` task dicts as in the manifest, or `None` if the layout does not match |
-| `uplab_executors` | `(exp_dir: Path, config: ExperimentConfig) -> None` |
 | `uplab_analyses` | `(store, exp_dir: Path, options: dict) -> Iterable[pyoxigraph.Triple]` |
 | `uplab_renderers` | `(df: DataFrame, stem: Path, options: dict) -> list[Path]` |
 | `uplab_queries` | SPARQL text, keyed by query name |
 | `uplab_log_parsers` | `(stdout: str) -> dict`, keyed by engine name |
+| `uplab_plan_processors` | `(RunPlans) -> Processed` (`up_lab.postprocess`), run by `collect` when listed under `postprocess:` |
 
 An analysis may also be a `.rq` file with a `CONSTRUCT` query: no code.
 
@@ -423,9 +442,10 @@ up-lab's own `queries/<name>.rq`, then among the `uplab_queries` of plugins;
 and returns. The arrays do not depend on each other; Slurm schedules them
 freely. The controller:
 
-1. Reads `slurm/ledger.json` and `squeue`; pending = runs without
-   `result.json` that are not in a live array.
-2. Submits job arrays through submitit, **one run per array index**, sized to
+1. Reads `slurm/ledger.json` and asks `sacct` (through slurmpilot) which
+   arrays are still live; pending = runs without `result.json` that are not
+   in a live array. A job `sacct` does not report counts as live.
+2. Submits job arrays through slurmpilot, **one run per array index**, sized to
    `max_array_size` and throttled with `array_parallelism`, until everything
    is queued, `max_queued` is reached or `sbatch` refuses. The ledger is
    updated after each accepted array.
@@ -440,6 +460,11 @@ foreground, for clusters where a job may not call `sbatch`.
 
 Each array element executes its run's `run.sh`. The Slurm limits are the run
 limits plus headroom so the worker's own limits fire first.
+
+`executors/slurm/pilot.py` is the only module that imports slurmpilot. Every
+job gets a unique name `uplab-<experiment>-<kind>-<NNNN>` and a folder
+`slurm/jobs/<name>/`; `qos` and `sbatch_args` go on one extra `#SBATCH` line.
+`uplab` must run on the login node (slurmpilot's `local` cluster).
 
 ### Store
 

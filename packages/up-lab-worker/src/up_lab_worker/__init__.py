@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any
 
 __version__ = "0.1.0"
 
-__all__ = ["PlanSetPlannerMixin", "PlanSetGenerationResult", "__version__"]
+__all__ = ["PlanSetGenerationResult", "PlanSetPlannerMixin", "__version__"]
 
 if TYPE_CHECKING:
     from up_lab_worker.mixins import PlanSetGenerationResult, PlanSetPlannerMixin

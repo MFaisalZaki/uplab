@@ -19,7 +19,7 @@ The schemas and module contracts are in
 `./setup.sh` does the installation below in one step (`--example` also runs
 the example experiment, `--help` lists the options).
 
-Requirements: Python >= 3.10 and `git`. [`uv`](https://docs.astral.sh/uv/)
+Requirements: Python >= 3.12 and `git`. [`uv`](https://docs.astral.sh/uv/)
 is optional.
 
 ```sh
@@ -53,6 +53,7 @@ place of the YAML file.
 | `uplab collect <exp>` | validate plans, write the records, load the store |
 | `uplab analyze <exp>` | run the analyses |
 | `uplab report <exp>` | write the reports |
+| `uplab export <exp>` | write every run, plan, task and engine metric as CSV to `exports/` |
 | `uplab notebook <exp>` | write a marimo notebook on the store |
 | `uplab serve <exp>` | SPARQL endpoint on the store |
 
@@ -80,6 +81,30 @@ and `uplab run` can be repeated after adding tasks, variants or seeds.
 | Request | What is asked: `mode`, `k`, `quality_bound`, `diversity` |
 | Run | task x variant x request x seed |
 
+## Raw data
+
+`uplab export <exp>` (also the last step of `uplab all`) writes the results
+as flat tables to `<exp-dir>/exports/`:
+
+| File | One row per | Columns |
+|---|---|---|
+| `runs.csv` | run | `run`, `benchmark`, `domain`, `problem`, `task`, `variant`, `request`, then every recorded field: status, outcome, CPU and wall times (total, parse, solve, first and last plan), peak memory, limits, problem size and kind, plan counts, best cost, scores, machine and versions, and any property an analysis added |
+| `plans.csv` | plan | the run's coordinates and `seed`, the plan's `index`, `actions` (one per line), `valid`, `cost`, `length`, `duplicate`, `duplicate_of`, `within_bound`, `found_cpu_time`, `found_wall_time`, `file` |
+| `tasks.csv` | task | `task`, `benchmark`, `domain`, `problem`, the files, the reference cost and where it comes from |
+| `metrics.csv` | run and metric | `run`, `source`, `metric`, `value`: what the engine reported |
+
+Column names are the record's terms in snake case; a property with several
+values (such as `problem_kind`) has them joined with `;`. In Python,
+`Experiment.tables()` returns the same tables as pandas DataFrames:
+
+```python
+plans = Experiment.open("examples/experiments/demo-local").tables()["plans"]
+plans.groupby(["domain", "variant"])["cost"].mean()
+```
+
+The files behind them stay in `runs/<run-id>/`: `plans/*.plan`,
+`stdout.log`, `stderr.log`, `events.jsonl`, `result.json`, `validation.json`.
+
 ## Adding a planner
 
 A planner is anything `uv pip install` accepts that registers a UP engine:
@@ -88,7 +113,7 @@ A planner is anything `uv pip install` accepts that registers a UP engine:
 planners:
   - name: mine
     source: [./path/to/up-mine]     # PyPI spec, git URL, or local path
-    python: "3.11"                  # optional
+    python: "3.13"                  # optional
 variants:
   - name: mine-k
     planner: mine
@@ -143,15 +168,20 @@ executor:
 ```
 
 Every job the experiment submits, the controller included, carries these
-options. The experiment directory, with the planner environments in it, must
-be on a filesystem the compute nodes can see.
+options; `sbatch_args` adds any others (e.g. `["--constraint=avx2"]`). Run
+`uplab` on the cluster's login node: jobs are submitted there with
+[slurmpilot](https://github.com/geoalgo/slurmpilot). The experiment
+directory, with the planner environments in it, must be on a filesystem the
+compute nodes can see.
 
 `uplab run` queues one small controller job and returns. The controller
 submits job arrays with one run per array index until everything is queued
 or the scheduler refuses, records what was accepted in `slurm/ledger.json`,
-and refills the queue as slots free up. When every run has ended it runs
-`uplab collect`. Before its own time limit (`controller_time`, minutes) it
-queues a new controller.
+and refills the queue as slots free up; a run whose job ended without a
+result is submitted again, up to `max_submissions` times. When every run has
+ended it runs `uplab collect`. Before its own time limit (`controller_time`,
+minutes) it queues a new controller. Each job's script and logs are in
+`slurm/jobs/<job-name>/`.
 
 If your cluster does not let a job call `sbatch`, run the controller
 yourself, for example in `tmux` on the login node:
@@ -163,16 +193,17 @@ UPLAB_SLURM_CONTROLLER=1 uplab run <exp-dir>
 ## Plugins
 
 Plugins use [pluggy](https://pluggy.readthedocs.io); the entry-point group is
-`up_lab`. Each hook returns a `dict` from names to callables:
+`up_lab`. Each hook returns a `dict` from names to callables (executors are fixed:
+`local` and `slurm`):
 
 | Hook | Adds |
 |---|---|
 | `uplab_benchmark_layouts` | benchmark layouts |
-| `uplab_executors` | executors |
 | `uplab_analyses` | analyses writing triples into the store |
 | `uplab_renderers` | report renderers |
 | `uplab_queries` | saved queries, used in reports as `builtin:<name>` or `plugin:<name>` |
 | `uplab_log_parsers` | parsers of an engine's output |
+| `uplab_plan_processors` | post-processing of the plans, see below |
 
 ```python
 # up_mine/uplab_plugin.py
@@ -196,6 +227,53 @@ mine = "up_mine.uplab_plugin"
 [project.entry-points.up_lab]
 stats = "up_lab_stats.plugin"
 ```
+
+## Post-processing plans
+
+A plan processor computes values from the plans of each run, and may write
+files. List the processors to run, with their options, in the experiment:
+
+```yaml
+postprocess:
+  - name: distinct-actions
+  - name: plan-diversity
+    options: {measure: stability}
+```
+
+`uplab collect` calls each one once per run, with the run's problem and its
+plans as Unified Planning objects, after validation. A processor returns
+values for each plan, for the run, or both. They are stored with the plan
+or run, so `uplab export` writes them as columns `<processor>.<value>` of
+`plans.csv` and `runs.csv` (and rows of `metrics.csv`), and queries see them
+as `uplab:Metric`s with that `metricSource`. Files go to
+`runs/<run-id>/postprocess/<processor>/`. Changing the list re-processes
+every run at the next `collect`; a processor that raises gets the run value
+`<processor>.error`.
+
+```python
+# up_mine/uplab_plugin.py
+from up_lab.hookspecs import hookimpl
+from up_lab.postprocess import PlanEntry, Processed, RunPlans, per_plan
+
+@per_plan                                   # called for every readable plan
+def distinct_actions(run: RunPlans, plan: PlanEntry) -> dict:
+    return {"count": len({a.action.name for a in plan.actions})}
+
+def plan_diversity(run: RunPlans) -> Processed:   # called once per run
+    readable = [p for p in run.plans if p.plan is not None and p.valid]
+    (run.output_dir() / "notes.txt").write_text(f"{len(readable)} plans\n")
+    return Processed(run={"plans": len(readable)},
+                     plans={p.index: {"rank": i} for i, p in enumerate(readable)})
+
+@hookimpl
+def uplab_plan_processors():
+    return {"distinct-actions": distinct_actions, "plan-diversity": plan_diversity}
+```
+
+A processor gets a `RunPlans`: `problem`, `plans` (each a `PlanEntry` with
+`index`, `plan`, `actions`, `valid`, `cost`, `duplicate_of`, `file`),
+`options`, `run` (the `run.json`) and `run_dir`. Values are numbers, text or
+booleans; anything else is stored as JSON text.
 
 ## Statistics plugin
 
@@ -243,5 +321,11 @@ vocabulary are in `up_lab_stats/vocab.ttl`.
 
 ```sh
 uv sync
+uv run pre-commit install    # checks on commit; tests before push
 uv run pytest
 ```
+
+Each commit runs ruff (lint and format), mypy, basedpyright and a complexity
+gate (no function above radon rank B, checked with xenon). A push also runs
+the tests, which must cover at least 80% of the code. The GitHub workflow
+`.github/workflows/checks.yml` runs the same checks.

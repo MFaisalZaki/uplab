@@ -1,7 +1,7 @@
 import hashlib
 import subprocess
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any
 
 import pytest
 import yaml
@@ -10,7 +10,7 @@ from up_lab import benchmarks
 from up_lab.config import BenchmarkConfig, UPLabError
 
 
-def tasks_of(source: Path, exp_dir: Path, **options: Any) -> List[Dict[str, Any]]:
+def tasks_of(source: Path, exp_dir: Path, **options: Any) -> list[dict[str, Any]]:
     benchmark = BenchmarkConfig(name="b", source=str(source), **options)
     return benchmarks.find_tasks(benchmark, benchmarks.fetch(benchmark, exp_dir))
 
@@ -90,7 +90,9 @@ def test_attributes(bench: Path, tmp_path: Path) -> None:
 
 
 def test_selection(bench: Path, tmp_path: Path) -> None:
-    ids = lambda **o: [t["id"] for t in tasks_of(bench, tmp_path, **o)]
+    def ids(**o):
+        return [t["id"] for t in tasks_of(bench, tmp_path, **o)]
+
     assert ids(include=["gripper/*"]) == [
         "b/gripper/p1",
         "b/gripper/p2",

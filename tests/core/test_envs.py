@@ -2,7 +2,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from typing import Any, List
+from typing import Any
 
 import pytest
 
@@ -43,14 +43,14 @@ class Dist:
     ],
 )
 def test_worker_requirement(
-    monkeypatch: Any, direct_url: Any, expected: List[str]
+    monkeypatch: Any, direct_url: Any, expected: list[str]
 ) -> None:
     monkeypatch.setattr(envs.metadata, "distribution", lambda name: Dist(direct_url))
     assert envs.worker_requirement() == expected
 
 
 def test_build_env_commands_and_reuse(tmp_path: Path, monkeypatch: Any) -> None:
-    calls: List[tuple] = []
+    calls: list[tuple] = []
 
     def fake_uv(*args: str) -> str:
         calls.append(args)

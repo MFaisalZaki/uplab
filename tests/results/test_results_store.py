@@ -1,12 +1,10 @@
 import json
 from pathlib import Path
 
-import pyoxigraph as ox
 import pytest
 
-from up_lab.analysis import analyze
-from up_lab.collect import collect
 from up_lab.config import UPLabError
+from up_lab.records import collect
 from up_lab.store import BUILTIN_QUERIES, load_query, open_store, query
 
 
@@ -199,7 +197,7 @@ def test_collect_is_idempotent_and_rebuilds_the_store(exp_copy: Path):
 
 
 def test_collect_validates_in_parallel(tmp_path: Path):
-    from conftest import write_experiment  # noqa: PLC0415
+    from conftest import write_experiment
 
     exp_dir = write_experiment(tmp_path / "demo")
     assert collect(exp_dir, jobs=2) == 8

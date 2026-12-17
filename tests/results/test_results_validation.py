@@ -1,10 +1,8 @@
 import json
 from pathlib import Path
 
-import pytest
-
-import up_lab.validation as validation
-from up_lab.validation import load_problem, plan_cost, validate_run
+import up_lab.records.validation as validation
+from up_lab.records.validation import load_problem, plan_cost, validate_run
 from up_lab_worker.plans import read_plan
 
 LONG, SHORT, BAD = "move(a, b)\nmove(b, c)\n", "move(a, c)\n", "move(b, c)\n"

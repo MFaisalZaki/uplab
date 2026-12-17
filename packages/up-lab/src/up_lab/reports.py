@@ -3,14 +3,14 @@
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any
 
-from up_lab.config import UPLabError
+from up_lab.config import UPLabError, select
 from up_lab.notebook import write_notebook
 from up_lab.plugins import hook
 from up_lab.store import experiment_config, load_query, open_store, query
 
-DEFAULT_REPORTS: List[Dict[str, Any]] = [
+DEFAULT_REPORTS: list[dict[str, Any]] = [
     {"name": "coverage", "query": "builtin:coverage", "render": "csv"},
     {"name": "coverage", "query": "builtin:coverage", "render": "latex"},
     {"name": "scores", "query": "builtin:scores", "render": "csv"},
@@ -30,7 +30,7 @@ def export_html(exp_dir: Path) -> Path:
     output = exp_dir / "reports" / "report.html"
     command = [sys.executable, "-m", "marimo", "export", "html"]
     command += [str(write_notebook(exp_dir)), "-o", str(output), "--force"]
-    done = subprocess.run(command, capture_output=True, text=True)
+    done = subprocess.run(command, capture_output=True, text=True, check=False)
     if done.returncode != 0 or not output.exists():
         raise UPLabError(
             "marimo export failed (is the extra up-lab[notebook] installed?):\n"
@@ -39,9 +39,17 @@ def export_html(exp_dir: Path) -> Path:
     return output
 
 
+def _check_renderer(entry: dict[str, Any], renderers: dict[str, Any]) -> None:
+    if entry["render"] not in renderers:
+        raise UPLabError(
+            f"Report {entry['name']}: unknown renderer {entry['render']!r}; "
+            f"available: {sorted(renderers)}"
+        )
+
+
 def report(
-    exp_dir: Union[str, Path], names: Optional[List[str]] = None, html: bool = False
-) -> List[Path]:
+    exp_dir: str | Path, names: list[str] | None = None, html: bool = False
+) -> list[Path]:
     """
     Runs the query of every configured report (the default ones when none is
     configured) and renders it under `<exp-dir>/reports/<name>.<ext>`.
@@ -52,22 +60,16 @@ def report(
     :return: The written files.
     """
     exp_dir = Path(exp_dir)
-    reports = experiment_config(exp_dir)["reports"] or DEFAULT_REPORTS
-    unknown = set(names or []) - {r["name"] for r in reports}
-    if unknown:
-        raise UPLabError(f"Unknown reports: {sorted(unknown)}")
+    configured = experiment_config(exp_dir)["reports"] or DEFAULT_REPORTS
+    # Names may repeat (one query, several renderers): select validates them.
+    wanted = select({r["name"]: r for r in configured}, names, "reports")
+    reports = [r for r in configured if r["name"] in wanted]
     (exp_dir / "reports").mkdir(exist_ok=True)
     renderers = hook("uplab_renderers")
     store = open_store(exp_dir, read_only=True)
-    written: List[Path] = []
+    written: list[Path] = []
     for entry in reports:
-        if names is not None and entry["name"] not in names:
-            continue
-        if entry["render"] not in renderers:
-            raise UPLabError(
-                f"Report {entry['name']}: unknown renderer {entry['render']!r}; "
-                f"available: {sorted(renderers)}"
-            )
+        _check_renderer(entry, renderers)
         df = query(store, load_query(entry["query"], exp_dir))
         stem = exp_dir / "reports" / entry["name"]
         written += renderers[entry["render"]](df, stem, entry.get("options") or {})

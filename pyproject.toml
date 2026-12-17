@@ -1,11 +1,23 @@
 [project]
 name = "up-lab-workspace"
 version = "0"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 dependencies = ["up-lab[notebook,serve]", "up-lab-worker", "up-lab-stats"]
 
 [dependency-groups]
-dev = ["pytest>=8", "up-pyperplan", "black", "mypy"]
+dev = [
+    "pytest>=8",
+    "pytest-cov",
+    "up-pyperplan",
+    "ruff",
+    "mypy",
+    "basedpyright",
+    "types-PyYAML",
+    "radon",
+    "xenon",
+    "vulture",
+    "pre-commit",
+]
 
 [tool.uv]
 package = false
@@ -20,3 +32,57 @@ up-lab-stats = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["packages"]
+
+[tool.coverage.report]
+fail_under = 80
+
+[tool.ruff]
+target-version = "py312"
+line-length = 88
+src = ["packages/*/src", "tests"]
+
+[tool.ruff.format]
+exclude = ["*.md"]  # keep the hand-written examples in the docs
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "C90", "S", "PL", "RUF"]
+ignore = [
+    "PLR0913",  # engines and renderers take many options
+    "PLR2004",  # magic values are fine in the planning domain code
+    "PLC0415",  # lazy imports keep the CLI and the worker light
+    "S603",     # subprocess calls take lists built by up-lab, never a shell
+    "S607",     # git, uv, sbatch and squeue are found on PATH on purpose
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S104", "S311", "S324", "E501", "PLR", "PLW1510", "C90"]
+"packages/up-lab/src/up_lab/cli.py" = ["B008"]  # typer declares options as defaults
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = ["packages/up-lab/src", "packages/up-lab-worker/src", "packages/up-lab-stats/src"]
+packages = ["up_lab", "up_lab_worker", "up_lab_stats"]
+ignore_missing_imports = true
+warn_unused_ignores = true
+check_untyped_defs = true
+
+[tool.basedpyright]
+include = ["packages"]
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+reportMissingTypeStubs = false
+
+# pandas' partial annotations make most indexing a wide union; in the
+# statistics code, which is pandas throughout, those rules only report noise.
+# mypy still checks the package.
+[[tool.basedpyright.executionEnvironments]]
+root = "packages/up-lab-stats/src"
+reportAttributeAccessIssue = false
+reportArgumentType = false
+reportCallIssue = false

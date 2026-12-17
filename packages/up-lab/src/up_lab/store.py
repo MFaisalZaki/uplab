@@ -2,7 +2,7 @@
 
 import re
 from pathlib import Path
-from typing import Any, Dict, Optional, Union
+from typing import Any
 
 import pandas as pd
 import pyoxigraph as ox
@@ -19,7 +19,7 @@ _INTEGERS = {XSD + t for t in ("integer", "int", "long", "nonNegativeInteger")}
 _FLOATS = {XSD + t for t in ("double", "float", "decimal")}
 
 
-def experiment_config(exp_dir: Path) -> Dict[str, Any]:
+def experiment_config(exp_dir: Path) -> dict[str, Any]:
     """
     Reads the experiment configuration as plain data.
 
@@ -30,7 +30,7 @@ def experiment_config(exp_dir: Path) -> Dict[str, Any]:
     return load_config(Path(exp_dir) / "experiment.yaml").model_dump()
 
 
-def graph_iri(experiment: str, analysis: Optional[str] = None) -> ox.NamedNode:
+def graph_iri(experiment: str, analysis: str | None = None) -> ox.NamedNode:
     """
     Returns the named graph of the records or of one analysis of an experiment.
 
@@ -42,7 +42,7 @@ def graph_iri(experiment: str, analysis: Optional[str] = None) -> ox.NamedNode:
     return ox.NamedNode(f"urn:uplab:graph:{experiment}{suffix}")
 
 
-def open_store(exp_dir: Union[str, Path], read_only: bool = False) -> ox.Store:
+def open_store(exp_dir: str | Path, read_only: bool = False) -> ox.Store:
     """
     Opens the on-disk store of an experiment.
 
@@ -58,7 +58,7 @@ def open_store(exp_dir: Union[str, Path], read_only: bool = False) -> ox.Store:
     return ox.Store.read_only(str(path))
 
 
-def load_query(ref: str, exp_dir: Optional[Path] = None) -> str:
+def load_query(ref: str, exp_dir: Path | None = None) -> str:
     """
     Returns the text of a query given as `builtin:<name>`, `plugin:<name>` or
     as a `.rq` path. `builtin:` looks among up-lab's own queries first, then
@@ -137,7 +137,7 @@ def to_python(term: Any) -> Any:
     return term.value if hasattr(term, "value") else str(term)
 
 
-def query(source: Union[Path, str, ox.Store], sparql: str) -> pd.DataFrame:
+def query(source: Path | str | ox.Store, sparql: str) -> pd.DataFrame:
     """
     Runs a SELECT (or CONSTRUCT) query and returns its result as a table.
 

@@ -3,8 +3,9 @@
 import hashlib
 import json
 import shutil
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any
 
 import pytest
 import yaml
@@ -41,11 +42,11 @@ def write_run(
     variant: str,
     request: str = "sat",
     status: str = "SOLVED",
-    plans: Optional[List[str]] = None,
+    plans: list[str] | None = None,
     cpu: float = 1.0,
-    first: Optional[float] = None,
-    error: Optional[str] = None,
-    metrics: Optional[Dict[str, str]] = None,
+    first: float | None = None,
+    error: str | None = None,
+    metrics: dict[str, str] | None = None,
 ) -> Path:
     """Writes run.json, result.json, plans.jsonl, plans/ and logs of one run."""
     source, domain, problem = task_id.split("/")
@@ -139,7 +140,7 @@ def write_run(
         },
     }
     lines = []
-    for index, (text, time) in enumerate(zip(plans, times), start=1):
+    for index, (text, time) in enumerate(zip(plans, times, strict=False), start=1):
         name = f"plans/{index:05d}.plan"
         (run_dir / name).write_text(text)
         entry = {
@@ -161,7 +162,7 @@ def write_run(
 
 
 def write_experiment(
-    exp_dir: Path, reports: Optional[List[Dict[str, Any]]] = None
+    exp_dir: Path, reports: list[dict[str, Any]] | None = None
 ) -> Path:
     """Writes experiment.yaml and the eight runs of the fixture experiment."""
     config = {
@@ -210,7 +211,7 @@ def make_run() -> Callable[..., Path]:
 def exp(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The fixture experiment, collected and analyzed once."""
     from up_lab.analysis import analyze
-    from up_lab.collect import collect
+    from up_lab.records import collect
 
     exp_dir = write_experiment(tmp_path_factory.mktemp("exp") / "demo")
     assert collect(exp_dir) == 8

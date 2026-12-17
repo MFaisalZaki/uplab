@@ -7,7 +7,7 @@ name = "up-lab-stats"
 version = "0.1.0"
 description = "Planner-comparison statistics for up-lab: tests, Borda, portfolios, Lab scores."
 license = "MIT"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 dependencies = ["up-lab", "scipy"]
 
 [project.entry-points.up_lab]

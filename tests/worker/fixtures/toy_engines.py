@@ -1,7 +1,7 @@
 """Toy engines for the worker tests, referenced as ``toy_engines:<Class>``."""
 
 import time
-from typing import Iterator, List
+from collections.abc import Iterator
 
 import unified_planning as up
 from unified_planning.engines import Engine, PlanGenerationResult
@@ -28,7 +28,7 @@ def enumerate_plans(
             for action, params in simulator.get_applicable_actions(state):
                 successor = simulator.apply(state, action, params)
                 step = ActionInstance(action, params)
-                successors.append((successor, prefix + [step]))
+                successors.append((successor, [*prefix, step]))
         frontier = successors
 
 
@@ -75,7 +75,7 @@ class Hog(ToyEngine, OneshotPlannerMixin):
     """Allocates memory until it fails."""
 
     def _solve(self, problem, heuristic=None, timeout=None, output_stream=None):
-        blocks: List[bytearray] = []
+        blocks: list[bytearray] = []
         while True:
             blocks.append(bytearray(64 * 2**20))
 

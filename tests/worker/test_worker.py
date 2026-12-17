@@ -5,13 +5,13 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import pytest
 from unified_planning.engines import ValidationResultStatus
 from unified_planning.exceptions import UPException
 from unified_planning.io import PDDLReader
-from unified_planning.plans import ActionInstance, SequentialPlan, TimeTriggeredPlan
+from unified_planning.plans import ActionInstance, TimeTriggeredPlan
 from unified_planning.shortcuts import (
     DurativeAction,
     IntType,
@@ -57,7 +57,7 @@ RESULT_KEYS = {
 }
 
 
-def pddl_task() -> Dict[str, Any]:
+def pddl_task() -> dict[str, Any]:
     return {
         "id": "test/roads/two-routes",
         "source": "test",
@@ -78,15 +78,15 @@ def pddl_task() -> Dict[str, Any]:
 
 def execute(
     run_dir: Path,
-    pipeline: List[Dict[str, Any]],
+    pipeline: list[dict[str, Any]],
     mode: str = "oneshot",
-    k: Optional[int] = 1,
+    k: int | None = 1,
     time: float = 60,
-    memory_mb: Optional[int] = 4096,
-    task: Optional[Dict[str, Any]] = None,
+    memory_mb: int | None = 4096,
+    task: dict[str, Any] | None = None,
     compile_only: bool = False,
     diversity: Any = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Writes `run.json`, runs the driver and returns the content of `result.json`."""
     steps = [{"params": {}, "compilation_kind": None, **step} for step in pipeline]
     run = {
@@ -133,17 +133,17 @@ def execute(
     return result
 
 
-def plan_records(run_dir: Path) -> List[Dict[str, Any]]:
+def plan_records(run_dir: Path) -> list[dict[str, Any]]:
     lines = (run_dir / "plans.jsonl").read_text().splitlines()
     return [json.loads(line) for line in lines]
 
 
-def events(run_dir: Path) -> List[str]:
+def events(run_dir: Path) -> list[str]:
     lines = (run_dir / "events.jsonl").read_text().splitlines()
     return [json.loads(line)["event"] for line in lines]
 
 
-def valid_plans(run_dir: Path, problem: Optional[Problem] = None) -> List[Any]:
+def valid_plans(run_dir: Path, problem: Problem | None = None) -> list[Any]:
     """Reads every recorded plan back and validates it on the original problem."""
     if problem is None:
         problem = PDDLReader().parse_problem(

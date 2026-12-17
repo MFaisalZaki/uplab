@@ -11,19 +11,19 @@ request does not cover it.
 import math
 import random
 import warnings
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import combinations
 from pathlib import Path
-from typing import Any, Callable, Dict, FrozenSet, Iterator, List, Optional, Sequence
-from typing import Tuple
+from typing import Any, cast
 
 import pandas as pd
 import pyoxigraph as ox
 from scipy import stats
 
-from up_lab.collect import iri
+from up_lab.builtin import triple
 from up_lab.config import UPLabError
-from up_lab.results_plugin import triple
+from up_lab.records import iri
 from up_lab.store import UPLAB, experiment_config, query
 
 RDF_TYPE = ox.NamedNode("http://www.w3.org/1999/02/22-rdf-syntax-ns#type")
@@ -57,7 +57,7 @@ class Tables:
     limit: pd.Series  # time limit per task
 
 
-def tables(store: ox.Store) -> Iterator[Tuple[str, Tables]]:
+def tables(store: ox.Store) -> Iterator[tuple[str, Tables]]:
     """
     Aggregates the runs over seeds as described in the module docstring.
 
@@ -70,8 +70,9 @@ def tables(store: ox.Store) -> Iterator[Tuple[str, Tables]]:
     solved = runs["coverage"] == 1
     runs[["cpu", "cost"]] = runs[["cpu", "cost"]].where(solved, axis=0)
     keys = ["request", "domain", "task", "variant"]
-    for request, part in runs.groupby(keys)[values].mean().groupby(level="request"):
-        wide = part.droplevel("request").unstack("variant")
+    means = cast(pd.DataFrame, runs.groupby(keys)[values].mean())
+    for request, part in means.groupby(level="request"):
+        wide = cast(pd.DataFrame, part.droplevel("request").unstack("variant"))
         covered = wide["coverage"].fillna(0.0) >= 0.5
         cpu, cost = wide["cpu"].where(covered), wide["cost"].where(covered)
         limit = wide["limit"].mean(axis=1)
@@ -92,7 +93,7 @@ def node(subject: str, kind: str, **properties: Any) -> Iterator[ox.Triple]:
     for name, value in properties.items():
         if isinstance(value, ox.NamedNode):
             yield ox.Triple(ox.NamedNode(subject), ox.NamedNode(UPLAB + name), value)
-        elif value is not None and not (isinstance(value, float) and value != value):
+        elif value is not None and not (isinstance(value, float) and math.isnan(value)):
             yield triple(subject, name, value)
 
 
@@ -100,14 +101,14 @@ def _link(kind: str, *parts: str) -> ox.NamedNode:
     return ox.NamedNode(iri(kind, *parts))
 
 
-def _option(options: Dict[str, Any], name: str, default: float) -> float:
+def _option(options: dict[str, Any], name: str, default: float) -> float:
     value = options.get(name, default)
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
         raise UPLabStatsError(f"Option {name} must be a positive number: {value!r}")
     return value
 
 
-def _pair(kind: str, exp: str, request: str, first: str, second: str) -> Dict[str, Any]:
+def _pair(kind: str, exp: str, request: str, first: str, second: str) -> dict[str, Any]:
     """
     The node of a pair of variants. Every analysis has its own: a triple
     stored in two graphs would match twice in the union of the graphs.
@@ -122,7 +123,7 @@ def _pair(kind: str, exp: str, request: str, first: str, second: str) -> Dict[st
 
 
 def optimality_claims(
-    store: ox.Store, exp_dir: Path, options: Dict[str, Any]
+    store: ox.Store, exp_dir: Path, options: dict[str, Any]
 ) -> Iterator[ox.Triple]:
     """
     Checks the runs that claimed optimality (`uplab:claimedOptimal true`)
@@ -143,17 +144,17 @@ def optimality_claims(
         yield triple(row.run, "wrongOptimalityClaim", bool(wrong))
 
 
-def _wilcoxon(first: pd.Series, second: pd.Series) -> Dict[str, Any]:
+def _wilcoxon(first: pd.Series, second: pd.Series) -> dict[str, Any]:
     """Wilcoxon signed-rank test on paired values where lower is better."""
     pairs = pd.concat([first, second], axis=1, keys=["a", "b"]).dropna()
     difference = pairs["a"] - pairs["b"]
-    result: Dict[str, Any] = {
+    result: dict[str, Any] = {
         "test": "wilcoxon",
         "sampleSize": len(pairs),
         "winsFirst": int((difference < 0).sum()),
         "winsSecond": int((difference > 0).sum()),
     }
-    if (difference != 0).any():  # scipy drops the zero differences
+    if bool((difference != 0).any()):  # scipy drops the zero differences
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             outcome = stats.wilcoxon(pairs["a"], pairs["b"])
@@ -162,7 +163,7 @@ def _wilcoxon(first: pd.Series, second: pd.Series) -> Dict[str, Any]:
 
 
 def pairwise_tests(
-    store: ox.Store, exp_dir: Path, options: Dict[str, Any]
+    store: ox.Store, exp_dir: Path, options: dict[str, Any]
 ) -> Iterator[ox.Triple]:
     """
     Two-sided paired tests for every pair of variants of a request, as in the
@@ -192,7 +193,7 @@ def pairwise_tests(
             yield from node(**comparison)
             only_a = int((t.covered[a] & ~t.covered[b]).sum())
             only_b = int((t.covered[b] & ~t.covered[a]).sum())
-            sign: Dict[str, Any] = {"test": "sign", "sampleSize": only_a + only_b}
+            sign: dict[str, Any] = {"test": "sign", "sampleSize": only_a + only_b}
             sign.update(winsFirst=only_a, winsSecond=only_b)
             if only_a + only_b:
                 p_value = stats.binomtest(only_a, only_a + only_b).pvalue
@@ -214,7 +215,7 @@ def pairwise_tests(
 
 
 def double_hits(
-    store: ox.Store, exp_dir: Path, options: Dict[str, Any]
+    store: ox.Store, exp_dir: Path, options: dict[str, Any]
 ) -> Iterator[ox.Triple]:
     """
     Compares every pair of variants of a request on their double hits, the
@@ -231,7 +232,7 @@ def double_hits(
     for request, t in tables(store):
         for a, b in combinations(t.covered.columns, 2):
             both = t.covered[a] & t.covered[b]
-            means: Dict[str, Any] = {"doubleHits": int(both.sum())}
+            means: dict[str, Any] = {"doubleHits": int(both.sum())}
             for side, variant in (("First", a), ("Second", b)):
                 means["meanCpuTime" + side] = float(t.cpu[variant][both].mean())
                 means["meanCost" + side] = float(t.cost[variant][both].mean())
@@ -241,7 +242,7 @@ def double_hits(
 
 
 def domain_scores(
-    store: ox.Store, exp_dir: Path, options: Dict[str, Any]
+    store: ox.Store, exp_dir: Path, options: dict[str, Any]
 ) -> Iterator[ox.Triple]:
     """
     Coverage aggregated so that every domain weighs the same.
@@ -263,7 +264,8 @@ def domain_scores(
     exp = experiment_config(exp_dir)["name"]
     for request, t in tables(store):
         by_domain = t.covered.groupby(level="domain")
-        counts, sizes = by_domain.sum(), by_domain.size()
+        counts = cast(pd.DataFrame, by_domain.sum())
+        sizes = cast(pd.Series, by_domain.size())
         fraction, borda = counts.div(sizes, axis=0), counts.rank(axis=1)
         rows = [
             (d, counts.loc[d], sizes[d], fraction.loc[d], borda.loc[d])
@@ -287,11 +289,11 @@ def domain_scores(
 
 def shapley(
     players: Sequence[str],
-    value: Callable[[FrozenSet[str]], float],
+    value: Callable[[frozenset[str]], float],
     samples: int = 2000,
     seed: int = 0,
     exact: int = EXACT_SHAPLEY,
-) -> Dict[str, float]:
+) -> dict[str, float]:
     """
     Shapley value of every player of a coalitional game: its marginal
     contribution `value(S + i) - value(S)` averaged over all orders in which
@@ -315,10 +317,10 @@ def shapley(
                     gain = value(subset | {player}) - value(subset)
                     phi[player] += weight * gain / math.factorial(n)
         return phi
-    rng, order = random.Random(seed), list(players)
+    rng, order = random.Random(seed), list(players)  # noqa: S311 sampling, not crypto
     for _ in range(samples):
         rng.shuffle(order)
-        joined: FrozenSet[str] = frozenset()
+        joined: frozenset[str] = frozenset()
         before = value(joined)
         for player in order:
             joined = joined | {player}
@@ -328,8 +330,23 @@ def shapley(
     return phi
 
 
+def _coverage_game(
+    variants: list[str], matrix: Any
+) -> Callable[[frozenset[str]], float]:
+    """The number of tasks a set of variants covers, memoised."""
+    cache: dict[frozenset[str], float] = {}
+
+    def coverage(subset: frozenset[str]) -> float:
+        if subset not in cache:
+            columns = [variants.index(variant) for variant in subset]
+            cache[subset] = float(matrix[:, columns].any(axis=1).sum())
+        return cache[subset]
+
+    return coverage
+
+
 def portfolio(
-    store: ox.Store, exp_dir: Path, options: Dict[str, Any]
+    store: ox.Store, exp_dir: Path, options: dict[str, Any]
 ) -> Iterator[ox.Triple]:
     """
     The virtual best solver (VBS) of every request and what each variant
@@ -354,16 +371,9 @@ def portfolio(
     samples = int(_option(options, "samples", 2000))
     exp = experiment_config(exp_dir)["name"]
     for request, t in tables(store):
-        variants: List[str] = list(t.covered.columns)
+        variants: list[str] = list(t.covered.columns)
         matrix = t.covered.to_numpy()
-        cache: Dict[FrozenSet[str], float] = {}
-
-        def coverage(subset: FrozenSet[str]) -> float:
-            if subset not in cache:
-                columns = [variants.index(variant) for variant in subset]
-                cache[subset] = float(matrix[:, columns].any(axis=1).sum())
-            return cache[subset]
-
+        coverage = _coverage_game(variants, matrix)
         everyone = frozenset(variants)
         phi = shapley(variants, coverage, samples, int(options.get("seed", 0)))
         link = _link("request", exp, request)
@@ -376,7 +386,8 @@ def portfolio(
             tasks=len(t.covered),
             meanCpuTime=float(best_cpu.mean()),
         )
-        for (_, task), solved in t.covered.any(axis=1).items():
+        for key, solved in t.covered.any(axis=1).items():
+            _, task = cast(tuple[str, str], key)
             if solved:
                 yield from node(
                     iri("vbsresult", exp, request, task),
@@ -400,9 +411,7 @@ def portfolio(
             )
 
 
-def lab_score(
-    value: Optional[float], best: float, worst: Optional[float]
-) -> Optional[float]:
+def lab_score(value: float | None, best: float, worst: float | None) -> float | None:
     """
     The log-scaled score of Downward Lab (`score_total_time`, `score_memory`
     of its Fast Downward parsers) for a covered run:
@@ -421,7 +430,7 @@ def lab_score(
 
 
 def lab_scores(
-    store: ox.Store, exp_dir: Path, options: Dict[str, Any]
+    store: ox.Store, exp_dir: Path, options: dict[str, Any]
 ) -> Iterator[ox.Triple]:
     """
     Downward Lab's scores of every run (see :func:`lab_score`), 0 if the run

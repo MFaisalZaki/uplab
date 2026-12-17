@@ -9,7 +9,7 @@ from up_lab.config import ExperimentConfig
 
 
 def _run(run_dir: Path) -> bool:
-    done = subprocess.run(
+    done = subprocess.run(  # noqa: PLW1510 the launcher reports failures itself
         [str(run_dir / "run.sh")],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,

@@ -1,7 +1,7 @@
 """Experiment configuration: the pydantic models behind ``experiment.yaml``."""
 
 from pathlib import Path
-from typing import Annotated, Any, Dict, List, Literal, Optional, Union
+from typing import Annotated, Any, Literal
 
 import yaml
 from pydantic import (
@@ -31,14 +31,14 @@ class BenchmarkConfig(_Model):
 
     name: Name
     source: str
-    rev: Optional[str] = None
-    subdir: Optional[str] = None
+    rev: str | None = None
+    subdir: str | None = None
     layout: str = "auto"
-    manifest: Optional[str] = None
-    include: List[str] = []
-    exclude: List[str] = []
-    max_per_domain: Optional[int] = Field(default=None, ge=1)
-    attributes: Dict[str, Dict[str, Any]] = {}
+    manifest: str | None = None
+    include: list[str] = []
+    exclude: list[str] = []
+    max_per_domain: int | None = Field(default=None, ge=1)
+    attributes: dict[str, dict[str, Any]] = {}
     """Task attributes by ``fnmatch`` pattern on ``<domain>/<problem>``."""
 
 
@@ -46,8 +46,8 @@ class PlannerConfig(_Model):
     """Pip requirement(s) installed into the planner's own environment."""
 
     name: Name
-    source: List[str] = Field(min_length=1)
-    python: Optional[str] = None
+    source: list[str] = Field(min_length=1)
+    python: str | None = None
 
     @field_validator("source", mode="before")
     @classmethod
@@ -59,8 +59,8 @@ class StepConfig(_Model):
     """One UP engine of a pipeline."""
 
     engine: str
-    params: Dict[str, Any] = {}
-    compilation_kind: Optional[str] = None
+    params: dict[str, Any] = {}
+    compilation_kind: str | None = None
 
 
 class VariantConfig(_Model):
@@ -68,7 +68,7 @@ class VariantConfig(_Model):
 
     name: Name
     planner: str
-    pipeline: List[StepConfig] = Field(min_length=1)
+    pipeline: list[StepConfig] = Field(min_length=1)
     compile_only: bool = False
 
     @model_validator(mode="before")
@@ -88,8 +88,8 @@ class RequestConfig(_Model):
 
     name: Name
     mode: Literal["oneshot", "anytime", "planset"] = "oneshot"
-    k: Optional[int] = Field(default=1, ge=1)
-    quality_bound: Optional[float] = None
+    k: int | None = Field(default=1, ge=1)
+    quality_bound: float | None = None
     diversity: Any = None
 
 
@@ -102,26 +102,28 @@ class LimitsConfig(_Model):
 
 
 class SlurmConfig(_Model):
-    """Options of the Slurm submitter."""
+    """Options of the Slurm submitter (minutes for ``controller_time``, seconds
+    for ``poll_interval`` and ``time_headroom``)."""
 
-    partition: Optional[str] = None
-    qos: Optional[str] = None
-    account: Optional[str] = None
+    partition: str | None = None
+    qos: str | None = None
+    account: str | None = None
     array_parallelism: int = Field(default=100, ge=1)
-    max_array_size: Optional[int] = Field(default=None, ge=1)
-    max_queued: Optional[int] = Field(default=None, ge=1)
+    max_array_size: int | None = Field(default=None, ge=1)
+    max_queued: int | None = Field(default=None, ge=1)
     max_submissions: int = Field(default=2, ge=1)
     poll_interval: int = Field(default=60, ge=1)
     controller_time: int = Field(default=1440, ge=1)
     time_headroom: int = Field(default=600, ge=0)
     memory_headroom_mb: int = Field(default=1024, ge=0)
-    extra: Dict[str, Any] = {}
+    sbatch_args: list[str] = []
+    """Any other sbatch options, e.g. ``["--constraint=avx2"]``."""
 
 
 class ExecutorConfig(_Model):
     """How runs are executed."""
 
-    kind: str = "local"
+    kind: Literal["local", "slurm"] = "local"
     workers: int = Field(default=4, ge=1)
     slurm: SlurmConfig = SlurmConfig()
 
@@ -130,7 +132,14 @@ class AnalysisConfig(_Model):
     """An analysis plugin name or a path to a ``CONSTRUCT`` query."""
 
     name: str
-    options: Dict[str, Any] = {}
+    options: dict[str, Any] = {}
+
+
+class PostprocessConfig(_Model):
+    """A plan processor (plugin of ``uplab_plan_processors``) and its options."""
+
+    name: Name
+    options: dict[str, Any] = {}
 
 
 class ReportConfig(_Model):
@@ -139,38 +148,44 @@ class ReportConfig(_Model):
     name: Name
     query: str
     render: str
-    options: Dict[str, Any] = {}
+    options: dict[str, Any] = {}
+
+
+def _duplicates(values: list[Any]) -> list[Any]:
+    return sorted({v for v in values if values.count(v) > 1})
 
 
 class ExperimentConfig(_Model):
     """The whole experiment; mirrors ``experiment.yaml``."""
 
     name: Name
-    benchmarks: List[BenchmarkConfig]
-    planners: List[PlannerConfig]
-    variants: List[VariantConfig]
-    requests: List[RequestConfig]
-    seeds: List[int] = Field(default=[0], min_length=1)
+    benchmarks: list[BenchmarkConfig]
+    planners: list[PlannerConfig]
+    variants: list[VariantConfig]
+    requests: list[RequestConfig]
+    seeds: list[int] = Field(default=[0], min_length=1)
     limits: LimitsConfig = LimitsConfig()
     executor: ExecutorConfig = ExecutorConfig()
-    analyses: List[AnalysisConfig] = []
-    reports: List[ReportConfig] = []
+    postprocess: list[PostprocessConfig] = []
+    analyses: list[AnalysisConfig] = []
+    reports: list[ReportConfig] = []
 
     @model_validator(mode="after")
     def _check_names(self) -> "ExperimentConfig":
-        for section in ("benchmarks", "planners", "variants", "requests", "reports"):
-            names = [item.name for item in getattr(self, section)]
-            duplicates = sorted({n for n in names if names.count(n) > 1})
+        sections = ("benchmarks", "planners", "variants", "requests", "reports")
+        for section in (*sections, "postprocess"):
+            duplicates = _duplicates([item.name for item in getattr(self, section)])
             if duplicates:
                 raise ValueError(f"duplicate names in {section}: {duplicates}")
-        if len(set(self.seeds)) != len(self.seeds):
+        if _duplicates(self.seeds):
             raise ValueError("duplicate seeds")
         planners = {planner.name for planner in self.planners}
-        for variant in self.variants:
-            if variant.planner not in planners:
-                raise ValueError(
-                    f"variant {variant.name!r}: unknown planner {variant.planner!r}"
-                )
+        unknown = [v for v in self.variants if v.planner not in planners]
+        if unknown:
+            variant = unknown[0]
+            raise ValueError(
+                f"variant {variant.name!r}: unknown planner {variant.planner!r}"
+            )
         return self
 
 
@@ -186,7 +201,7 @@ def _absolute(value: str, base: Path) -> str:
     return str((base / Path(value).expanduser()).resolve())
 
 
-def parse_config(data: Any, base: Union[str, Path, None] = None) -> ExperimentConfig:
+def parse_config(data: Any, base: str | Path | None = None) -> ExperimentConfig:
     """
     Validates a configuration and makes its local paths absolute.
 
@@ -213,7 +228,7 @@ def parse_config(data: Any, base: Union[str, Path, None] = None) -> ExperimentCo
     return config
 
 
-def load_config(path: Union[str, Path]) -> ExperimentConfig:
+def load_config(path: str | Path) -> ExperimentConfig:
     """
     :param path: an ``experiment.yaml``; relative local paths in it are
         resolved against its directory.
@@ -235,3 +250,17 @@ def dump_config(config: ExperimentConfig, path: Path) -> None:
     :param path: the destination YAML file.
     """
     path.write_text(yaml.safe_dump(config.model_dump(mode="json"), sort_keys=False))
+
+
+def select[T](items: dict[str, T], names: list[str] | None, kind: str) -> dict[str, T]:
+    """
+    :param items: configured items by name, e.g. analyses or reports.
+    :param names: the names asked for, or ``None`` for all.
+    :param kind: what the items are, for the error message.
+    :return: the items asked for, in configuration order.
+    :raises UPLabError: when a name asked for is not configured.
+    """
+    unknown = set(names or []) - set(items)
+    if unknown:
+        raise UPLabError(f"Unknown {kind}: {sorted(unknown)}")
+    return {n: item for n, item in items.items() if names is None or n in names}

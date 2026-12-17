@@ -7,7 +7,7 @@ name = "up-lab"
 version = "0.1.0"
 description = "Benchmarking experiments for Unified Planning engines."
 license = "MIT"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 dependencies = [
     "up-lab-worker",
     "unified-planning>=1.2",
@@ -15,7 +15,7 @@ dependencies = [
     "pyyaml",
     "typer",
     "pluggy",
-    "submitit",
+    "slurmpilot>=0.2",
     "pyoxigraph>=0.5",
     "pandas",
     "jinja2",

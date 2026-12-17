@@ -4,14 +4,13 @@ import os
 import shutil
 import sys
 from pathlib import Path
-from typing import List, Union
 
 from up_lab.config import UPLabError
 
 
 def serve_command(
-    exp_dir: Union[str, Path], host: str = "localhost", port: int = 7878
-) -> List[str]:
+    exp_dir: str | Path, host: str = "localhost", port: int = 7878
+) -> list[str]:
     """
     Builds the command line of a read-only Oxigraph server on the store.
 
@@ -31,10 +30,10 @@ def serve_command(
             "install it with: pip install 'up-lab[serve]'"
         )
     command = [binary, "serve-read-only", "--location", str(store)]
-    return command + ["--bind", f"{host}:{port}", "--union-default-graph"]
+    return [*command, "--bind", f"{host}:{port}", "--union-default-graph"]
 
 
-def serve(exp_dir: Union[str, Path], host: str = "localhost", port: int = 7878) -> None:
+def serve(exp_dir: str | Path, host: str = "localhost", port: int = 7878) -> None:
     """
     Replaces the current process with a SPARQL endpoint at
     `http://<host>:<port>/query`.
@@ -45,4 +44,4 @@ def serve(exp_dir: Union[str, Path], host: str = "localhost", port: int = 7878) 
     """
     command = serve_command(exp_dir, host, port)
     print(f"SPARQL endpoint: http://{host}:{port}/query", flush=True)
-    os.execv(command[0], command)
+    os.execv(command[0], command)  # noqa: S606 replaces this process on purpose

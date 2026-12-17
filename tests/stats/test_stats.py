@@ -6,16 +6,15 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+import stats_fixtures as fixtures
 from scipy import stats
 from typer.testing import CliRunner
 
-import stats_fixtures as fixtures
-
 from up_lab.analysis import analyze
 from up_lab.cli import app
-from up_lab.collect import collect
 from up_lab.config import UPLabError
 from up_lab.plugins import hook
+from up_lab.records import collect
 from up_lab.store import load_query, query
 from up_lab_stats.analyses import lab_score, shapley
 from up_lab_stats.render import anytime_steps
@@ -151,11 +150,26 @@ def test_double_hits(stats_exp: Path):
     assert records(df) == [
         # p1, p2, q1: CPU (1+2+5)/3 and (10+4+5)/3, costs (2+4+2)/3 and
         # (5+7+2)/3, quality 1 and (2/5 + 4/7 + 1)/3
-        ["A", "B", 3, *(round(x, 9) for x in (8 / 3, 19 / 3, 8 / 3, 14 / 3))]
-        + [1.0, round((2 / 5 + 4 / 7 + 1) / 3, 9)],
+        [
+            "A",
+            "B",
+            3,
+            *(round(x, 9) for x in (8 / 3, 19 / 3, 8 / 3, 14 / 3)),
+            1.0,
+            round((2 / 5 + 4 / 7 + 1) / 3, 9),
+        ],
         # p2, q1, q2: CPU (2+5+8)/3 and (50+1+3)/3, costs (4+2+2)/3, (7+2+2)/3
-        ["A", "C", 3, 5.0, 18.0, round(8 / 3, 9), round(11 / 3, 9)]
-        + [1.0, round((4 / 7 + 2) / 3, 9)],
+        [
+            "A",
+            "C",
+            3,
+            5.0,
+            18.0,
+            round(8 / 3, 9),
+            round(11 / 3, 9),
+            1.0,
+            round((4 / 7 + 2) / 3, 9),
+        ],
         # p2, q1: CPU (4+5)/2 and (50+1)/2, both costs (7+2)/2
         ["B", "C", 2, 4.5, 25.5, 4.5, 4.5] + [round((4 / 7 + 1) / 2, 9)] * 2,
     ]

@@ -5,10 +5,10 @@ from typing import Any
 
 import pytest
 import yaml
-from typer.testing import CliRunner
-
 from conftest import raw_config
 from test_local import STUB
+from typer.testing import CliRunner
+
 from up_lab import envs
 from up_lab.cli import app
 from up_lab.experiment import Experiment
@@ -60,11 +60,12 @@ def test_dir_option_and_errors(yaml_file: Path, tmp_path: Path) -> None:
 def test_results_steps_are_imported_lazily(yaml_file: Path, monkeypatch: Any) -> None:
     calls = []
     for module, function in (
-        ("collect", "collect"),
+        ("records", "collect"),
         ("analysis", "analyze"),
         ("reports", "report"),
         ("notebook", "write_notebook"),
         ("serve", "serve"),
+        ("export", "export"),
     ):
         fake = type(sys)(f"up_lab.{module}")
         setattr(fake, function, lambda *a, _n=function, **k: calls.append((_n, a, k)))
@@ -72,10 +73,12 @@ def test_results_steps_are_imported_lazily(yaml_file: Path, monkeypatch: Any) ->
     exp = Experiment.open(yaml_file)
     exp.collect(jobs=2), exp.analyze(), exp.report(html=True), exp.notebook()
     exp.serve("0.0.0.0", 1234)
+    exp.export()
     assert calls == [
         ("collect", (exp.exp_dir,), {"jobs": 2}),
         ("analyze", (exp.exp_dir,), {"names": None}),
         ("report", (exp.exp_dir,), {"names": None, "html": True}),
         ("write_notebook", (exp.exp_dir,), {}),
         ("serve", (exp.exp_dir, "0.0.0.0", 1234), {}),
+        ("export", (exp.exp_dir,), {}),
     ]

@@ -1,7 +1,7 @@
 """Hook implementations; loaded through the entry-point group ``up_lab``."""
 
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List
 
 import pyoxigraph as ox
 
@@ -12,7 +12,7 @@ QUERIES = Path(__file__).parent / "queries"
 
 
 @hookimpl
-def uplab_analyses() -> Dict[str, Callable[..., Iterable[ox.Triple]]]:
+def uplab_analyses() -> dict[str, Callable[..., Iterable[ox.Triple]]]:
     """
     :return: The analyses of this plugin; all need the graphs of the
         built-in `reference-cost` and `scores`, which `analyze` runs first.
@@ -28,7 +28,7 @@ def uplab_analyses() -> Dict[str, Callable[..., Iterable[ox.Triple]]]:
 
 
 @hookimpl
-def uplab_queries() -> Dict[str, str]:
+def uplab_queries() -> dict[str, str]:
     """
     :return: The queries of `up_lab_stats/queries`, by file stem.
     """
@@ -36,7 +36,7 @@ def uplab_queries() -> Dict[str, str]:
 
 
 @hookimpl
-def uplab_renderers() -> Dict[str, Callable[..., List[Path]]]:
+def uplab_renderers() -> dict[str, Callable[..., list[Path]]]:
     """
     :return: The `anytime` renderer.
     """

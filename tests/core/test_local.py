@@ -1,10 +1,10 @@
 import json
-from pathlib import Path
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from up_lab import build
+from up_lab.executors.local import run_local
 from up_lab.experiment import Experiment
-from up_lab.plugins import hook
 
 STUB = """#!/bin/bash
 dir="$(dirname "$(readlink -f "$0")")"
@@ -24,7 +24,7 @@ def test_local_executor_runs_pending_runs(
     (runs / ids[0] / "result.json").write_text('{"status": "TIMEOUT"}')  # done: skipped
     (runs / ids[1] / "run.sh").write_text(BROKEN)
 
-    hook("uplab_executors")["local"](exp_dir, config)
+    run_local(exp_dir, config)
 
     assert "5 runs executed, 1 without a result" in capsys.readouterr().out
     assert (

@@ -1,11 +1,11 @@
 """The `anytime` renderer: summed IPC quality score over time."""
 
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any
 
 import pandas as pd
 
-from up_lab.results_plugin import figure
+from up_lab.builtin import figure, save_figure
 from up_lab_stats.analyses import UPLabStatsError
 
 COLUMNS = ["variant", "run", "cpu_time", "cost", "reference_cost"]
@@ -35,7 +35,7 @@ def anytime_steps(df: pd.DataFrame) -> pd.DataFrame:
     return score.rename("score").rename_axis(["variant", "time"]).reset_index()
 
 
-def _draw(ax: Any, df: pd.DataFrame, options: Dict[str, Any]) -> None:
+def _draw(ax: Any, df: pd.DataFrame, options: dict[str, Any]) -> None:
     steps = anytime_steps(df)
     end = options.get("time_limit") or steps["time"].max()
     for name, part in steps.groupby("variant"):
@@ -49,7 +49,7 @@ def _draw(ax: Any, df: pd.DataFrame, options: Dict[str, Any]) -> None:
         ax.legend(title="variant", frameon=False)
 
 
-def render_anytime(df: pd.DataFrame, stem: Path, options: Dict[str, Any]) -> List[Path]:
+def render_anytime(df: pd.DataFrame, stem: Path, options: dict[str, Any]) -> list[Path]:
     """
     Plots, per variant, the summed quality score of :func:`anytime_steps`
     against time and saves it as PDF and PNG.
@@ -61,11 +61,4 @@ def render_anytime(df: pd.DataFrame, stem: Path, options: Dict[str, Any]) -> Lis
         `figsize`.
     :return: The written files.
     """
-    import matplotlib.pyplot as plt
-
-    fig = figure(_draw, df, options)
-    paths = [stem.with_name(f"{stem.name}.{ext}") for ext in ("pdf", "png")]
-    for path in paths:
-        fig.savefig(path, dpi=200)
-    plt.close(fig)
-    return paths
+    return save_figure(figure(_draw, df, options), stem)

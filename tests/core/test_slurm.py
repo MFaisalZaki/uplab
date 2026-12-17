@@ -1,18 +1,20 @@
-"""The Slurm submitter against fake ``sbatch``/``squeue``/``scontrol``."""
+"""The Slurm executor against fake ``sbatch``/``sacct``/``scontrol``."""
 
 import json
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, List, Tuple
+from typing import Any
 
 import pytest
-from submitit.core.utils import DelayedSubmission
 
 from up_lab import build
 from up_lab.config import UPLabError
-from up_lab.executors import slurm as slurm_module
-from up_lab.executors.slurm import max_array_size, read_ledger, run_slurm
+from up_lab.executors.slurm import controller as controller_module
+from up_lab.executors.slurm import run_slurm
+from up_lab.executors.slurm.ledger import Ledger
+from up_lab.executors.slurm.pilot import max_array_size
 
 SBATCH = """#!/bin/bash
 # Accepts "limit" submissions, then refuses like a full queue.
@@ -25,16 +27,25 @@ fi
 n=$((n + 1))
 echo "$n" > "$FAKE_SLURM/count"
 id=$((100 + n))
-cp "$1" "$FAKE_SLURM/job_$id.sh"
+cp "${@: -1}" "$FAKE_SLURM/job_$id.sh"
+[ -f python-args.txt ] && cp python-args.txt "$FAKE_SLURM/job_$id.args"
 echo "$id" >> "$FAKE_SLURM/live"
 echo "Submitted batch job $id"
 """
+SACCT = """#!/bin/bash
+# Jobs listed in "live" are RUNNING, the others COMPLETED.
+for arg in "$@"; do case "$arg" in --jobs=*) jobs="${arg#--jobs=}";; esac; done
+echo "JobID|Elapsed|Start|State|NodeList|"
+for id in ${jobs//,/ }; do
+  if grep -qx "$id" "$FAKE_SLURM/live" 2>/dev/null; then state=RUNNING
+  else state=COMPLETED; fi
+  echo "$id|00:00:01|2026-01-01T00:00:00|$state|n1|"
+done
+"""
 STUBS = {
     "sbatch": SBATCH,
-    "squeue": '#!/bin/bash\necho "$@" >> "$FAKE_SLURM/squeue_args"\n'
-    'cat "$FAKE_SLURM/live" 2>/dev/null\nexit 0\n',
+    "sacct": SACCT,
     "scontrol": '#!/bin/bash\necho "MaxArraySize            = 4"\n',
-    "srun": "#!/bin/bash\nexit 0\n",
 }
 
 
@@ -48,26 +59,32 @@ class Cluster:
         return (self.root / f"job_{job_id}.sh").read_text()
 
     def flag(self, job_id: int, name: str) -> Any:
-        match = re.search(
-            rf"^#SBATCH --{name}=(.*)$", self.script(job_id), re.MULTILINE
-        )
+        pattern = rf"^#SBATCH .*--{name}=(\S+)"
+        match = re.search(pattern, self.script(job_id), re.MULTILINE)
         return match.group(1) if match else None
 
-    def jobs(self) -> List[int]:
+    def args(self, job_id: int) -> list[str]:
+        return (self.root / f"job_{job_id}.args").read_text().split()
+
+    def jobs(self) -> list[int]:
         return sorted(int(p.stem[4:]) for p in self.root.glob("job_*.sh"))
 
-    def submission(self, job: str) -> DelayedSubmission:
-        folder = self.exp_dir / "slurm" / "submitit"
-        return DelayedSubmission.load(folder / f"{job}_submitted.pkl")
+    def job_id(self, jobname: str) -> int:
+        path = self.exp_dir / "slurm" / "jobs" / jobname / "jobid.json"
+        return int(json.loads(path.read_text())["jobid"])
 
     def set(self, name: str, value: Any) -> None:
         (self.root / name).write_text(f"{value}\n")
 
-    def arrays(self) -> List[Tuple[str, int]]:
-        return [
-            (a["job_id"], len(a["run_ids"]))
-            for a in read_ledger(self.exp_dir)["arrays"]
-        ]
+    def arrays(self) -> list[tuple[int, int]]:
+        ledger = Ledger.load(self.exp_dir)
+        return [(self.job_id(a.jobname), len(a.run_ids)) for a in ledger.arrays]
+
+    def controller_script(self) -> str:
+        jobname = Ledger.load(self.exp_dir).controller
+        assert jobname is not None
+        job_dir = self.exp_dir / "slurm" / "jobs" / jobname
+        return (job_dir / "controller" / "controller.sh").read_text()
 
 
 @pytest.fixture
@@ -103,7 +120,7 @@ def test_max_array_size_from_scontrol(cluster: Any, monkeypatch: Any) -> None:
     assert max_array_size() == 1000
 
 
-def finish(exp_dir: Path, run_ids: List[str]) -> None:
+def finish(exp_dir: Path, run_ids: list[str]) -> None:
     for run_id in run_ids:
         (exp_dir / "runs" / run_id / "result.json").write_text("{}")
 
@@ -114,8 +131,8 @@ def controller(monkeypatch: Any) -> Any:
 
     Each `time.sleep` of the loop pops and calls the next step.
     """
-    steps: List[Callable[[], None]] = []
-    collected: List[Path] = []
+    steps: list[Callable[[], None]] = []
+    collected: list[Path] = []
     clock = [0.0]
 
     def sleep(seconds: float) -> None:
@@ -124,9 +141,9 @@ def controller(monkeypatch: Any) -> Any:
         steps.pop(0)()
 
     monkeypatch.setenv("UPLAB_SLURM_CONTROLLER", "1")
-    monkeypatch.setattr(slurm_module.time, "sleep", sleep)
-    monkeypatch.setattr(slurm_module.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr("up_lab.collect.collect", collected.append)
+    monkeypatch.setattr(controller_module.time, "sleep", sleep)
+    monkeypatch.setattr(controller_module.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr("up_lab.records.collect", collected.append)
     return steps, collected
 
 
@@ -137,11 +154,9 @@ def test_run_queues_one_controller_job(cluster: Any, capsys: Any) -> None:
     assert fake.jobs() == [101] and fake.arrays() == []
     assert fake.flag(101, "array") is None and "srun" not in fake.script(101)
     assert fake.flag(101, "time") == "90" and fake.flag(101, "partition") == "cpu"
-    assert fake.flag(101, "dependency") is None
-    command = fake.submission("101").function.command
-    assert command[:2] == ["env", "UPLAB_SLURM_CONTROLLER=1"]
-    assert command[3:] == ["-m", "up_lab.cli", "run", str(exp_dir)]
-    assert read_ledger(exp_dir)["controller"] == "101"
+    script = fake.controller_script()
+    assert "export UPLAB_SLURM_CONTROLLER=1" in script
+    assert f"-m up_lab.cli run {exp_dir}" in script
 
     run_slurm(exp_dir, config)  # the controller is queued: nothing to do
     assert fake.jobs() == [101]
@@ -154,18 +169,18 @@ def test_run_queues_one_controller_job(cluster: Any, capsys: Any) -> None:
 
 
 def test_controller_refused(cluster: Any, capsys: Any) -> None:
-    fake, exp_dir, config, ids = cluster()
+    fake, exp_dir, config, _ids = cluster()
     fake.set("limit", 0)
     run_slurm(exp_dir, config)
     out = capsys.readouterr().out
     assert "Could not queue the controller job" in out
     assert f"UPLAB_SLURM_CONTROLLER=1 uplab run {exp_dir}" in out
-    assert read_ledger(exp_dir)["controller"] is None
+    assert Ledger.load(exp_dir).controller is None
 
 
 def test_controller_submits_independent_arrays(cluster: Any, controller: Any) -> None:
     steps, collected = controller
-    fake, exp_dir, config, ids = cluster(extra={"nice": 5})
+    fake, exp_dir, config, ids = cluster(sbatch_args=["--nice=5"])
 
     def arrays_end() -> None:
         assert collected == []
@@ -176,21 +191,42 @@ def test_controller_submits_independent_arrays(cluster: Any, controller: Any) ->
     run_slurm(exp_dir, config)
 
     assert fake.jobs() == [101, 102]  # arrays of 3 and 2 runs, nothing else
-    assert fake.arrays() == [("101", 3), ("102", 2)]
-    ledger = read_ledger(exp_dir)
-    assert [r for a in ledger["arrays"] for r in a["run_ids"]] == ids
+    assert fake.arrays() == [(101, 3), (102, 2)]
+    ledger = Ledger.load(exp_dir)
+    assert [r for a in ledger.arrays for r in a.run_ids] == ids
     assert fake.flag(101, "array") == "0-2%2" and fake.flag(102, "array") == "0-1%2"
     assert fake.flag(101, "dependency") is None
-    assert fake.flag(102, "dependency") is None
     # Slurm limits are the run limits (300 s, 4096 MB, 1 core) plus headroom.
-    assert fake.flag(101, "time") == "15" and fake.flag(101, "mem") == "5120M"
+    assert fake.flag(101, "time") == "15" and fake.flag(101, "mem") == "5120"
     assert fake.flag(101, "cpus-per-task") == "1" and fake.flag(101, "nice") == "5"
-    for job, run_id in zip(("101_0", "101_1", "101_2", "102_0", "102_1"), ids):
-        submission = fake.submission(job)
-        assert submission.function.command == ["bash"]
-        assert submission.args == (str(exp_dir / "runs" / run_id / "run.sh"),)
+    # One run id per array index; the launcher turns it into the run's run.sh.
+    assert fake.args(101) == ids[:3] and fake.args(102) == ids[3:]
     assert collected == [exp_dir] and steps == []
     assert not list((exp_dir / "slurm").glob("*.tmp"))
+
+
+def test_launcher_executes_the_run(cluster: Any, controller: Any) -> None:
+    steps, _ = controller
+    fake, exp_dir, config, ids = cluster()
+    steps.append(lambda: (finish(exp_dir, ids), fake.set("live", "")))
+    run_slurm(exp_dir, config)
+    jobname = Ledger.load(exp_dir).arrays[0].jobname
+    launcher = exp_dir / "slurm" / "jobs" / jobname / "array" / "launch.py"
+    namespace: dict[str, Any] = {}
+    executed: list[str] = []
+    os_execv = os.execv
+    try:
+        os.execv = lambda path, argv: executed.append(path)  # type: ignore[assignment]
+        import sys
+
+        argv, sys.argv = sys.argv, ["launch.py", ids[0]]
+        try:
+            exec(launcher.read_text(), namespace)  # noqa: S102
+        finally:
+            sys.argv = argv
+    finally:
+        os.execv = os_execv
+    assert executed == [str(exp_dir / "runs" / ids[0] / "run.sh")]
 
 
 def test_controller_refills_when_sbatch_accepts_again(
@@ -201,14 +237,14 @@ def test_controller_refills_when_sbatch_accepts_again(
     fake.set("limit", 1)
 
     def still_full() -> None:
-        assert fake.arrays() == [("101", 3)]
+        assert fake.arrays() == [(101, 3)]
 
     def room_again() -> None:
         fake.set("limit", 999)
 
     def all_end() -> None:
-        assert fake.arrays() == [("101", 3), ("102", 2)]
-        assert read_ledger(exp_dir)["arrays"][1]["run_ids"] == ids[3:]
+        assert fake.arrays() == [(101, 3), (102, 2)]
+        assert Ledger.load(exp_dir).arrays[1].run_ids == ids[3:]
         finish(exp_dir, ids)
         fake.set("live", "")
 
@@ -223,15 +259,13 @@ def test_max_queued_and_lost_runs(cluster: Any, controller: Any, capsys: Any) ->
     fake, exp_dir, config, ids = cluster(max_queued=4, max_array_size=3)
 
     def first_batch_ends() -> None:
-        assert fake.arrays() == [("101", 3), ("102", 1)]  # max_queued = 4
+        assert fake.arrays() == [(101, 3), (102, 1)]  # max_queued = 4
         finish(exp_dir, ids[1:4])  # ids[0] was killed by the scheduler
         fake.set("live", "")
 
     def second_batch_ends() -> None:
-        # The last run and the lost one go out together; a single run would
-        # be a plain job.
-        assert fake.arrays()[2:] == [("103", 2)]
-        assert read_ledger(exp_dir)["arrays"][2]["run_ids"] == [ids[0], ids[4]]
+        assert fake.arrays()[2:] == [(103, 2)]
+        assert Ledger.load(exp_dir).arrays[2].run_ids == [ids[0], ids[4]]
         finish(exp_dir, ids[4:])
         fake.set("live", "")
 
@@ -248,7 +282,7 @@ def test_controller_resubmits_itself_before_its_time_limit(
     cluster: Any, controller: Any, monkeypatch: Any
 ) -> None:
     steps, collected = controller
-    fake, exp_dir, config, ids = cluster(controller_time=20, poll_interval=600)
+    fake, exp_dir, config, _ids = cluster(controller_time=20, poll_interval=600)
     monkeypatch.setenv("SLURM_JOB_ID", "100")
     monkeypatch.setenv("SLURM_MEM_PER_CPU", "4000")
     steps.append(lambda: None)  # one sleep of 600 s reaches the deadline
@@ -259,20 +293,19 @@ def test_controller_resubmits_itself_before_its_time_limit(
     assert "srun" not in fake.script(101) and "srun" not in fake.script(102)
 
     assert fake.jobs() == [101, 102, 103] and collected == []
-    command = fake.submission("103").function.command
-    assert command[:2] == ["env", "UPLAB_SLURM_CONTROLLER=1"]
-    assert read_ledger(exp_dir)["controller"] == "103"
+    assert fake.job_id(Ledger.load(exp_dir).controller) == 103
+    assert "export UPLAB_SLURM_CONTROLLER=1" in fake.controller_script()
 
 
 def test_without_slurm(cluster: Any, monkeypatch: Any) -> None:
-    fake, exp_dir, config, ids = cluster()
+    _fake, exp_dir, config, _ids = cluster()
     monkeypatch.setenv("PATH", "/nonexistent")
-    with pytest.raises(UPLabError, match="squeue"):
+    with pytest.raises(UPLabError, match="sbatch"):
         run_slurm(exp_dir, config)
 
 
 def test_partition_qos_and_account_on_every_job(cluster: Any, controller: Any) -> None:
-    steps, collected = controller
+    steps, _collected = controller
     options = {"partition": "cpu", "qos": "normal", "account": "proj"}
     fake, exp_dir, config, ids = cluster(**options)
 

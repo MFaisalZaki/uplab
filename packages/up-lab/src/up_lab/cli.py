@@ -1,7 +1,7 @@
 """Command line ``uplab``."""
 
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any
 
 import typer
 from unified_planning.exceptions import UPException
@@ -17,7 +17,7 @@ class _App(typer.Typer):
             return super().__call__(*args, **kwargs)
         except UPException as error:
             typer.secho(str(error), fg="red", err=True)
-            raise SystemExit(1)
+            raise SystemExit(1) from None
 
 
 app = _App(
@@ -31,7 +31,7 @@ DIR = typer.Option(None, "--dir", help="experiment directory")
 NAMES = typer.Option(None, "--name", help="restrict to these names (repeatable)")
 
 
-def _open(path: Path, exp_dir: Optional[Path] = None) -> Experiment:
+def _open(path: Path, exp_dir: Path | None = None) -> Experiment:
     return Experiment.open(path, exp_dir)
 
 
@@ -43,34 +43,34 @@ def _status(exp: Experiment) -> None:
 @app.command()
 def resolve(
     experiment: Path = typer.Argument(..., help="experiment.yaml"),
-    exp_dir: Optional[Path] = DIR,
+    exp_dir: Path | None = DIR,
     force: bool = typer.Option(False, help="rebuild the planner environments"),
 ) -> None:
     """Clone benchmark sources, build planner environments, write lock.json."""
     exp = _open(experiment, exp_dir)
     lock = exp.resolve(force=force)
-    for name, entry in lock["benchmarks"].items():
-        typer.echo(f"benchmark {name}: {entry['path']} @ {entry['commit']}")
-    for name, entry in lock["planners"].items():
-        typer.echo(f"planner {name}: {entry['python']}")
+    for name, source in lock["benchmarks"].items():
+        typer.echo(f"benchmark {name}: {source['path']} @ {source['commit']}")
+    for name, env in lock["planners"].items():
+        typer.echo(f"planner {name}: {env['python']}")
     typer.echo(f"experiment directory: {exp.exp_dir}")
 
 
 @app.command()
-def build(experiment: Path = EXPERIMENT, exp_dir: Optional[Path] = DIR) -> None:
+def build(experiment: Path = EXPERIMENT, exp_dir: Path | None = DIR) -> None:
     """Expand the run matrix and write the run directories."""
     exp = _open(experiment, exp_dir)
     typer.echo(f"{len(exp.build())} runs in {exp.exp_dir / 'runs'}")
 
 
 @app.command()
-def run(experiment: Path = EXPERIMENT, exp_dir: Optional[Path] = DIR) -> None:
+def run(experiment: Path = EXPERIMENT, exp_dir: Path | None = DIR) -> None:
     """Execute the pending runs through the configured executor."""
     _open(experiment, exp_dir).run()
 
 
 @app.command()
-def status(experiment: Path = EXPERIMENT, exp_dir: Optional[Path] = DIR) -> None:
+def status(experiment: Path = EXPERIMENT, exp_dir: Path | None = DIR) -> None:
     """Print the number of runs per state."""
     _status(_open(experiment, exp_dir))
 
@@ -78,7 +78,7 @@ def status(experiment: Path = EXPERIMENT, exp_dir: Optional[Path] = DIR) -> None
 @app.command()
 def collect(
     experiment: Path = EXPERIMENT,
-    exp_dir: Optional[Path] = DIR,
+    exp_dir: Path | None = DIR,
     jobs: int = typer.Option(1, "--jobs", "-j", help="validation processes"),
 ) -> None:
     """Validate plans, write the records and load the store."""
@@ -88,8 +88,8 @@ def collect(
 @app.command()
 def analyze(
     experiment: Path = EXPERIMENT,
-    exp_dir: Optional[Path] = DIR,
-    names: Optional[List[str]] = NAMES,
+    exp_dir: Path | None = DIR,
+    names: list[str] | None = NAMES,
 ) -> None:
     """Run the analyses, each into its own named graph."""
     _open(experiment, exp_dir).analyze(names=names or None)
@@ -98,8 +98,8 @@ def analyze(
 @app.command()
 def report(
     experiment: Path = EXPERIMENT,
-    exp_dir: Optional[Path] = DIR,
-    names: Optional[List[str]] = NAMES,
+    exp_dir: Path | None = DIR,
+    names: list[str] | None = NAMES,
     html: bool = typer.Option(False, help="also write an HTML overview"),
 ) -> None:
     """Write the reports: saved queries rendered to CSV, LaTeX, PDF."""
@@ -107,7 +107,14 @@ def report(
 
 
 @app.command()
-def notebook(experiment: Path = EXPERIMENT, exp_dir: Optional[Path] = DIR) -> None:
+def export(experiment: Path = EXPERIMENT, exp_dir: Path | None = DIR) -> None:
+    """Write runs, plans, tasks and metrics as CSV tables to exports/."""
+    for path in _open(experiment, exp_dir).export():
+        typer.echo(path)
+
+
+@app.command()
+def notebook(experiment: Path = EXPERIMENT, exp_dir: Path | None = DIR) -> None:
     """Write a marimo notebook on the store."""
     typer.echo(_open(experiment, exp_dir).notebook())
 
@@ -115,7 +122,7 @@ def notebook(experiment: Path = EXPERIMENT, exp_dir: Optional[Path] = DIR) -> No
 @app.command()
 def serve(
     experiment: Path = EXPERIMENT,
-    exp_dir: Optional[Path] = DIR,
+    exp_dir: Path | None = DIR,
     host: str = "127.0.0.1",
     port: int = 7878,
 ) -> None:
@@ -124,8 +131,8 @@ def serve(
 
 
 @app.command(name="all")
-def all_steps(experiment: Path = EXPERIMENT, exp_dir: Optional[Path] = DIR) -> None:
-    """resolve, build, run, collect, analyze and report (local executor)."""
+def all_steps(experiment: Path = EXPERIMENT, exp_dir: Path | None = DIR) -> None:
+    """resolve, build, run, collect, analyze, report, export (local executor)."""
     exp = _open(experiment, exp_dir)
     if exp.config.executor.kind != "local":
         typer.secho("'uplab all' needs the local executor", fg="red", err=True)
@@ -137,6 +144,7 @@ def all_steps(experiment: Path = EXPERIMENT, exp_dir: Optional[Path] = DIR) -> N
     exp.collect()
     exp.analyze()
     exp.report()
+    exp.export()
 
 
 if __name__ == "__main__":
