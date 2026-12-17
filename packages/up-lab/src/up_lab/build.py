@@ -1,18 +1,27 @@
 """Run matrix: tasks x variants x requests x seeds -> run directories."""
 
 import hashlib
+import itertools
 import json
-import re
 import shlex
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Dict, Iterator, List
+from typing import Any, cast
 
 from up_lab.benchmarks import find_tasks
-from up_lab.config import ExperimentConfig, UPLabError
+from up_lab.config import (
+    ExperimentConfig,
+    RequestConfig,
+    UPLabError,
+    VariantConfig,
+)
+from up_lab.model import LOCK_SCHEMA, IndexLine, Lock, PlannerLock, RunSpec, Task
+from up_lab_worker.placeholders import run_values, substitute
+from up_lab_worker.schema import RUN_SCHEMA, Limits, Request, Variant
 
-RUN_SCHEMA = "uplab/run/1"
-LOCK_SCHEMA = "uplab/lock/1"
-_TASK_ATTRIBUTE = re.compile(r"\$\{task\.[^}]+\}")
+__all__ = ["LOCK_SCHEMA", "build", "expand", "pending", "read_index", "read_lock"]
+ENV_KEYS = ("python", "source", "freeze_sha256", "packages")
+"""The parts of a planner's lock entry recorded in its runs."""
 
 
 def run_id(task_id: str, variant: str, request: str, seed: int) -> str:
@@ -21,46 +30,22 @@ def run_id(task_id: str, variant: str, request: str, seed: int) -> str:
         ``task.id|variant.name|request.name|seed``.
     """
     key = f"{task_id}|{variant}|{request}|{seed}"
-    return hashlib.sha1(key.encode()).hexdigest()[:12]
+    return hashlib.sha1(key.encode(), usedforsecurity=False).hexdigest()[:12]
 
 
-def substitute(value: Any, values: Dict[str, Any]) -> Any:
-    """
-    Replaces ``${name}`` placeholders in (nested) parameters. A string that
-    is exactly one placeholder becomes the typed value; ``${task.<name>}``
-    for an attribute the task does not have becomes ``None``.
-
-    :param value: a parameter value.
-    :param values: placeholder names and their values.
-    :return: the value with placeholders substituted.
-    """
-    if isinstance(value, dict):
-        return {k: substitute(v, values) for k, v in value.items()}
-    if isinstance(value, list):
-        return [substitute(v, values) for v in value]
-    if isinstance(value, str):
-        for name, replacement in values.items():
-            if value == f"${{{name}}}":
-                return replacement
-            value = value.replace(f"${{{name}}}", str(replacement))
-        if _TASK_ATTRIBUTE.fullmatch(value):
-            return None
-    return value
-
-
-def read_lock(exp_dir: Path) -> Dict[str, Any]:
+def read_lock(exp_dir: Path) -> Lock:
     """
     :param exp_dir: the experiment directory.
     :return: the content of ``lock.json``.
     """
     try:
-        lock: Dict[str, Any] = json.loads((exp_dir / "lock.json").read_text())
+        lock: Lock = json.loads((exp_dir / "lock.json").read_text())
     except OSError as error:
         raise UPLabError(f"no lock.json in {exp_dir}: run 'uplab resolve'") from error
     return lock
 
 
-def read_index(exp_dir: Path) -> List[Dict[str, Any]]:
+def read_index(exp_dir: Path) -> list[IndexLine]:
     """
     :param exp_dir: the experiment directory.
     :return: the lines of ``runs/index.jsonl``.
@@ -72,7 +57,7 @@ def read_index(exp_dir: Path) -> List[Dict[str, Any]]:
     return [json.loads(line) for line in lines if line.strip()]
 
 
-def pending(exp_dir: Path) -> List[str]:
+def pending(exp_dir: Path) -> list[str]:
     """
     :param exp_dir: the experiment directory.
     :return: ids of the runs without ``result.json``, in index order.
@@ -85,7 +70,39 @@ def pending(exp_dir: Path) -> List[str]:
     ]
 
 
-def expand(config: ExperimentConfig, lock: Dict[str, Any]) -> Iterator[Dict]:
+def _run_spec(
+    config: ExperimentConfig,
+    *,
+    task: Task,
+    variant: VariantConfig,
+    request: RequestConfig,
+    seed: int,
+    env: PlannerLock,
+) -> RunSpec:
+    """The ``run.json`` of one cell of the matrix, parameters substituted."""
+    described = variant.model_dump(mode="json")
+    requested = request.model_dump(mode="json")
+    values = {
+        "k": request.k,
+        "quality_bound": request.quality_bound,
+        **run_values(cast(dict[str, Any], task), described, requested, seed),
+    }
+    for step in described["pipeline"]:
+        step["params"] = substitute(step["params"], values)
+    return {
+        "schema": RUN_SCHEMA,
+        "run_id": run_id(task["id"], variant.name, request.name, seed),
+        "experiment": config.name,
+        "seed": seed,
+        "task": task,
+        "variant": cast(Variant, described),
+        "request": cast(Request, requested),
+        "limits": cast(Limits, config.limits.model_dump(mode="json")),
+        "planner_env": {k: env.get(k) for k in ENV_KEYS},
+    }
+
+
+def expand(config: ExperimentConfig, lock: Lock) -> Iterator[RunSpec]:
     """
     :param config: the experiment.
     :param lock: the content of ``lock.json``.
@@ -97,36 +114,27 @@ def expand(config: ExperimentConfig, lock: Dict[str, Any]) -> Iterator[Dict]:
     except KeyError as error:
         raise UPLabError(f"{error} is not in lock.json: run 'uplab resolve'") from error
     tasks = [task for b, entry in sources for task in find_tasks(b, entry)]
-    env_keys = ("python", "source", "freeze_sha256", "packages")
-    for task in tasks:
-        for variant in config.variants:
-            for request in config.requests:
-                for seed in config.seeds:
-                    values = {
-                        "k": request.k,
-                        "quality_bound": request.quality_bound,
-                        "seed": seed,
-                        **{f"task.{k}": v for k, v in task["attributes"].items()},
-                    }
-                    described = variant.model_dump(mode="json")
-                    for step in described["pipeline"]:
-                        step["params"] = substitute(step["params"], values)
-                    yield {
-                        "schema": RUN_SCHEMA,
-                        "run_id": run_id(task["id"], variant.name, request.name, seed),
-                        "experiment": config.name,
-                        "seed": seed,
-                        "task": task,
-                        "variant": described,
-                        "request": request.model_dump(mode="json"),
-                        "limits": config.limits.model_dump(mode="json"),
-                        "planner_env": {
-                            k: envs[variant.planner].get(k) for k in env_keys
-                        },
-                    }
+    cells = itertools.product(tasks, config.variants, config.requests, config.seeds)
+    for task, variant, request, seed in cells:
+        env = envs[variant.planner]
+        yield _run_spec(
+            config, task=task, variant=variant, request=request, seed=seed, env=env
+        )
 
 
-def build(exp_dir: Path, config: ExperimentConfig) -> List[str]:
+def _write_run(run_dir: Path, run: RunSpec) -> None:
+    run_dir.mkdir(exist_ok=True)
+    (run_dir / "run.json").write_text(json.dumps(run, indent=2) + "\n")
+    python = shlex.quote(run["planner_env"]["python"])
+    launcher = run_dir / "run.sh"
+    launcher.write_text(
+        "#!/bin/bash\n"
+        f'exec {python} -m up_lab_worker "$(dirname "$(readlink -f "$0")")"\n'
+    )
+    launcher.chmod(0o755)
+
+
+def build(exp_dir: Path, config: ExperimentConfig) -> list[str]:
     """
     Writes ``runs/<run-id>/{run.json,run.sh}`` and ``runs/index.jsonl``.
     Runs that already have a result are left untouched.
@@ -137,7 +145,7 @@ def build(exp_dir: Path, config: ExperimentConfig) -> List[str]:
     """
     runs = exp_dir / "runs"
     runs.mkdir(parents=True, exist_ok=True)
-    index = []
+    index: list[IndexLine] = []
     for run in expand(config, read_lock(exp_dir)):
         index.append(
             {
@@ -149,17 +157,8 @@ def build(exp_dir: Path, config: ExperimentConfig) -> List[str]:
             }
         )
         run_dir = runs / run["run_id"]
-        if (run_dir / "result.json").exists():
-            continue
-        run_dir.mkdir(exist_ok=True)
-        (run_dir / "run.json").write_text(json.dumps(run, indent=2) + "\n")
-        python = shlex.quote(run["planner_env"]["python"])
-        launcher = run_dir / "run.sh"
-        launcher.write_text(
-            "#!/bin/bash\n"
-            f'exec {python} -m up_lab_worker "$(dirname "$(readlink -f "$0")")"\n'
-        )
-        launcher.chmod(0o755)
+        if not (run_dir / "result.json").exists():
+            _write_run(run_dir, run)
     ids = [line["run_id"] for line in index]
     if len(set(ids)) != len(ids):
         raise UPLabError("run id collision: task ids must be unique")

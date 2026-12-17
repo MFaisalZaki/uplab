@@ -1,10 +1,10 @@
 import json
-from pathlib import Path
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from up_lab import build
+from up_lab.executors.local import run_local
 from up_lab.experiment import Experiment
-from up_lab.plugins import hook
 
 STUB = """#!/bin/bash
 dir="$(dirname "$(readlink -f "$0")")"
@@ -24,13 +24,16 @@ def test_local_executor_runs_pending_runs(
     (runs / ids[0] / "result.json").write_text('{"status": "TIMEOUT"}')  # done: skipped
     (runs / ids[1] / "run.sh").write_text(BROKEN)
 
-    hook("uplab_executors")["local"](exp_dir, config)
+    run_local(exp_dir, config)
 
-    assert "5 runs executed, 1 without a result" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "plan                 5 done, 1 lost" in out  # ids[0] was done before
+    assert "validate             5 done, 1 skipped" in out  # nothing to validate
     assert (
         json.loads((runs / ids[0] / "result.json").read_text())["status"] == "TIMEOUT"
     )
-    assert (runs / ids[1] / "driver.log").read_text() == "no worker here\n"
+    assert (runs / ids[1] / "plan.log").read_text() == "no worker here\n"
+    assert all((runs / i / "validation.json").exists() for i in ids if i != ids[1])
     assert build.pending(exp_dir) == [ids[1]]
     experiment = Experiment(config, exp_dir)
     assert experiment.status() == {"TIMEOUT": 1, "PENDING": 1, "SOLVED": 4}

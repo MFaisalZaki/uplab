@@ -4,14 +4,15 @@ import json
 import os
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import pytest
 from unified_planning.engines import ValidationResultStatus
 from unified_planning.exceptions import UPException
 from unified_planning.io import PDDLReader
-from unified_planning.plans import ActionInstance, SequentialPlan, TimeTriggeredPlan
+from unified_planning.plans import ActionInstance, TimeTriggeredPlan
 from unified_planning.shortcuts import (
     DurativeAction,
     IntType,
@@ -21,7 +22,10 @@ from unified_planning.shortcuts import (
 )
 
 from up_lab_worker import PlanSetGenerationResult, PlanSetPlannerMixin, __version__
+from up_lab_worker.classify import classify
 from up_lab_worker.plans import canonical_plan, read_plan, write_plan
+from up_lab_worker.process import Measurement
+from up_lab_worker.schema import empty_solve_output
 
 FIXTURES = Path(__file__).parent / "fixtures"
 get_environment().credits_stream = None
@@ -57,7 +61,7 @@ RESULT_KEYS = {
 }
 
 
-def pddl_task() -> Dict[str, Any]:
+def pddl_task() -> dict[str, Any]:
     return {
         "id": "test/roads/two-routes",
         "source": "test",
@@ -78,15 +82,15 @@ def pddl_task() -> Dict[str, Any]:
 
 def execute(
     run_dir: Path,
-    pipeline: List[Dict[str, Any]],
+    pipeline: list[dict[str, Any]],
     mode: str = "oneshot",
-    k: Optional[int] = 1,
+    k: int | None = 1,
     time: float = 60,
-    memory_mb: Optional[int] = 4096,
-    task: Optional[Dict[str, Any]] = None,
+    memory_mb: int | None = 4096,
+    task: dict[str, Any] | None = None,
     compile_only: bool = False,
     diversity: Any = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Writes `run.json`, runs the driver and returns the content of `result.json`."""
     steps = [{"params": {}, "compilation_kind": None, **step} for step in pipeline]
     run = {
@@ -133,17 +137,17 @@ def execute(
     return result
 
 
-def plan_records(run_dir: Path) -> List[Dict[str, Any]]:
+def plan_records(run_dir: Path) -> list[dict[str, Any]]:
     lines = (run_dir / "plans.jsonl").read_text().splitlines()
     return [json.loads(line) for line in lines]
 
 
-def events(run_dir: Path) -> List[str]:
+def events(run_dir: Path) -> list[str]:
     lines = (run_dir / "events.jsonl").read_text().splitlines()
     return [json.loads(line)["event"] for line in lines]
 
 
-def valid_plans(run_dir: Path, problem: Optional[Problem] = None) -> List[Any]:
+def valid_plans(run_dir: Path, problem: Problem | None = None) -> list[Any]:
     """Reads every recorded plan back and validates it on the original problem."""
     if problem is None:
         problem = PDDLReader().parse_problem(
@@ -210,27 +214,28 @@ def test_names_used_twice_in_a_domain(tmp_path: Path) -> None:
     assert text == "move(a, b)\nmove(b, c)\n"
 
 
-def test_timeout(tmp_path: Path) -> None:
+def test_planner_is_told_its_time_limit(tmp_path: Path) -> None:
     result = execute(tmp_path, [{"engine": "toy_engines:Sleeper"}], time=1)
-    assert result["status"] == "TIMEOUT"
-    assert result["signal"] == 9 and result["exit_code"] is None
+    assert result["status"] == "TIMEOUT"  # reported by the planner itself
+    assert result["signal"] is None and result["exit_code"] == 0
     assert result["plans"]["count"] == 0
-    assert result["phases"]["parse"] is not None and result["phases"]["solve"] is None
     assert result["problem"]["actions"] == 1
     assert result["engine"]["name"] == "toy_engines:Sleeper"
     assert result["resources"]["wall_time"] < 30
-    assert events(tmp_path)[-1] == "limit"
 
 
-def test_timeout_keeps_plans(tmp_path: Path) -> None:
-    step = {"engine": "toy_engines:ToyAnytime", "params": {"sleep": 600}}
-    result = execute(tmp_path, [step], mode="anytime", k=None, time=4)
-    assert result["status"] == "TIMEOUT"
-    assert result["plans"]["count"] == 2
-    assert (
-        result["phases"]["last_plan"]["wall"] >= result["phases"]["first_plan"]["wall"]
-    )
-    assert len(valid_plans(tmp_path)) == 2
+def test_worker_enforces_no_limits(tmp_path: Path) -> None:
+    # a memory limit far below what Python needs: Slurm's to enforce, not ours
+    result = execute(tmp_path, [{"engine": "pyperplan"}], memory_mb=1)
+    assert result["status"] == "SOLVED"
+
+
+def test_crash_reporting_memory_error_is_memout() -> None:
+    now = datetime.now(UTC)
+    measured = Measurement(-9, 1.0, 1.0, 10.0, now, now)
+    stderr = "Traceback ...\nMemoryError"
+    assert classify(empty_solve_output(), measured, stderr).status == "MEMOUT"
+    assert classify(empty_solve_output(), measured, "boom").status == "ERROR"
 
 
 def test_unsupported(tmp_path: Path) -> None:
@@ -254,7 +259,7 @@ def test_unknown_engine(tmp_path: Path) -> None:
 
 
 def test_memout(tmp_path: Path) -> None:
-    result = execute(tmp_path, [{"engine": "toy_engines:Hog"}], memory_mb=1024)
+    result = execute(tmp_path, [{"engine": "toy_engines:Hog"}])
     assert result["status"] == "MEMOUT"
     assert events(tmp_path)[-1] == "limit"
 
@@ -343,7 +348,7 @@ def test_python_factory(tmp_path: Path) -> None:
     assert result["status"] == "SOLVED" and result["problem"]["actions"] == 3
     assert (
         tmp_path / "plans/00001.plan"
-    ).read_text() == "step_1()\nstep_2()\nstep_3()\n"
+    ).read_text() == "step_1\nstep_2\nstep_3\n"  # as UP prints actions
     assert len(valid_plans(tmp_path, make_problem(3))) == 1
 
 

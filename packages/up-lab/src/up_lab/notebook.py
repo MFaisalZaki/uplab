@@ -1,7 +1,6 @@
 """Marimo notebook on the store of an experiment."""
 
 from pathlib import Path
-from typing import Union
 
 from up_lab.store import BUILTIN_QUERIES
 
@@ -19,12 +18,11 @@ def _():
     from pathlib import Path
 
     import marimo as mo
-    from up_lab.results_plugin import figure
     from up_lab.store import load_query, open_store, query
 
     exp_dir = Path(__file__).resolve().parent
     store = open_store(exp_dir, read_only=True)
-    return exp_dir, figure, load_query, mo, query, store
+    return exp_dir, load_query, mo, query, store
 
 
 @app.cell
@@ -43,12 +41,6 @@ def _(load_query, mo, query, store):
 """
 
 _FOOTER = '''
-
-@app.cell
-def _(figure, mo, runtimes):
-    mo.vstack([mo.md("## Solved runs over time"), figure("cactus", runtimes, {})])
-    return
-
 
 @app.cell
 def _(mo):
@@ -80,7 +72,7 @@ if __name__ == "__main__":
 '''
 
 
-def write_notebook(exp_dir: Union[str, Path]) -> Path:
+def write_notebook(exp_dir: str | Path) -> Path:
     """
     Writes a marimo notebook that opens the store read-only, shows the
     built-in queries and offers an editable SPARQL query.

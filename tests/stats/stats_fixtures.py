@@ -20,7 +20,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import yaml
 
@@ -33,14 +33,14 @@ _SPEC.loader.exec_module(base)
 LONG, SHORT = base.LONG, base.SHORT
 FILES = {"p3": "p1", "q2": "q1"}  # tasks reusing the problem file of another
 
-REPORTS: List[Dict[str, Any]] = [
+REPORTS: list[dict[str, Any]] = [
     {"name": name, "query": f"builtin:{name}", "render": "csv"}
     for name in ("wrong-claims", "pairwise-tests", "double-hits", "domain-scores")
 ]
 REPORTS += [
     {"name": "portfolio", "query": "plugin:portfolio", "render": "csv"},
     {"name": "lab-scores", "query": "builtin:lab-scores", "render": "latex"},
-    {"name": "anytime", "query": "builtin:anytime-quality", "render": "anytime"},
+    {"name": "anytime", "query": "builtin:anytime-quality", "render": "csv"},
 ]
 ANALYSES = ["optimality-claims", "pairwise-tests", "double-hits", "domain-scores"]
 ANALYSES += ["portfolio", "lab-scores"]
@@ -52,7 +52,7 @@ def write_run(
     variant: str,
     seed: int = 0,
     claimed_optimal: bool = False,
-    peak_memory_mb: Optional[float] = None,
+    peak_memory_mb: float | None = None,
     **kwargs: Any,
 ) -> Path:
     """
@@ -79,7 +79,7 @@ def write_run(
     return run_dir
 
 
-def write_config(exp_dir: Path, variants: List[str], **extra: Any) -> None:
+def write_config(exp_dir: Path, variants: list[str], **extra: Any) -> None:
     config = {
         "name": "demo",
         "benchmarks": [{"name": "local", "source": str(base.FIXTURES)}],

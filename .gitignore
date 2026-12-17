@@ -199,3 +199,10 @@ benchmark-run/
 
 # up-lab experiment directories
 experiments/
+
+# answers of scripts/cluster-check.sh
+.cluster-check.env
+cluster-check/
+
+# editor settings
+.vscode/

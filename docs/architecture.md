@@ -2,7 +2,7 @@
 
 up-lab is to the Unified Planning library (UP) what Lab is to Fast Downward:
 it runs planners over benchmark tasks under limits, records everything about
-every run, and turns the records into tables and figures.
+every run, and turns the records into tables.
 
 This file is the contract between the modules. Change it before changing a
 schema.
@@ -10,7 +10,7 @@ schema.
 ## Principles
 
 1. **Files are the source of truth.** A run writes only into its own
-   directory. The RDF store, tables and figures are derived and rebuildable.
+   directory. The RDF store and tables are derived and rebuildable.
 2. **Planners are isolated.** Each planner lives in its own virtual
    environment (built with `uv`, or `venv` + `pip` when `uv` is absent); a run is a subprocess of that environment's Python.
 3. **Planners cannot certify themselves.** Costs and validity are recomputed
@@ -23,9 +23,9 @@ schema.
 
 | Distribution | Module | Depends on | Role |
 |---|---|---|---|
-| `up-lab-worker` | `up_lab_worker` | `unified-planning` only (otherwise stdlib) | Installed into every planner environment. Plan-set mixin, in-environment runner, record schema constants. |
-| `up-lab` | `up_lab` | `up-lab-worker`, pydantic, PyYAML, typer, pluggy, submitit, pyoxigraph, pandas, seaborn | Orchestrator and CLI `uplab`. |
-| `up-lab-stats` | `up_lab_stats` | `up-lab`, scipy | Plugin (entry point only, never imported by `up_lab`): planner-comparison analyses, their queries and the `anytime` renderer. Its terms are in `up_lab_stats/vocab.ttl`. |
+| `up-lab-worker` | `up_lab_worker` | `unified-planning` only (otherwise stdlib) | Installed into every planner environment. Plan-set mixin, in-environment runner, the `run.json`/`result.json` schema (`up_lab_worker.schema`, TypedDicts shared with `up_lab`). |
+| `up-lab` | `up_lab` | `up-lab-worker`, pydantic, PyYAML, typer, pluggy, submitit, pyoxigraph, pandas, jinja2 (for `to_latex`) | Orchestrator and CLI `uplab`. |
+| `up-lab-stats` | `up_lab_stats` | `up-lab`, scipy | Plugin (entry point only, never imported by `up_lab`): planner-comparison analyses and their queries. Its terms are in `up_lab_stats/vocab.ttl`. |
 
 ## Vocabulary
 
@@ -41,13 +41,14 @@ schema.
 ## Pipeline
 
 ```
-uplab resolve   clone benchmark sources, build planner environments, write lock.json
+uplab resolve   clone benchmark sources, build planner and stage environments, write lock.json
 uplab build     expand the run matrix, write runs/<run-id>/{run.json,run.sh}
-uplab run       execute through the configured executor (local pool or Slurm submitter)
-uplab status    counts by state
-uplab collect   validate plans, write validation.json + record.jsonld, load the store
+uplab run       run the stages (plan, validate, configured) through the executor
+uplab status    runs by state, items of each stage by state
+uplab collect   write record.jsonld with stage values, load the store
 uplab analyze   run analysis plugins, each into its own named graph
 uplab report    saved SPARQL queries -> CSV / LaTeX / PDF, optional HTML
+uplab export    flat CSV tables of runs, plans, tasks and engine metrics
 uplab notebook  marimo notebook on the store
 uplab serve     SPARQL endpoint (Oxigraph server)
 ```
@@ -61,12 +62,14 @@ Defaults to `experiments/<name>` next to the experiment YAML.
   experiment.yaml     resolved copy of the configuration
   lock.json           benchmark commits, planner environments
   benchmarks/<name>/  checkouts
-  envs/<planner>/     uv virtual environments
+  envs/<planner>/     uv virtual environments; envs/stage-<name>/ for stages
   runs/index.jsonl    one line per run: run_id + coordinates
   runs/<run-id>/      see "Run directory"
-  slurm/              submitit folder and ledger.json
+  stages/<name>/      stage.json (what the runner reads), groups/<group>.json, logs/
+  slurm/              ledger.json, jobs/<job-id>/ (submitit: script, logs, pickled call)
   store/              Oxigraph store (rebuildable)
   reports/            report outputs
+  exports/            runs.csv, plans.csv, tasks.csv, metrics.csv
 ```
 
 ## Configuration (`experiment.yaml`)
@@ -108,7 +111,7 @@ requests:
 seeds: [0]
 limits: {time: 300, memory_mb: 4096, cores: 1}
 executor:
-  kind: local                       # local | slurm | <executor plugin name>
+  kind: local                       # local | slurm
   workers: 4                        # local
   slurm:
     partition: null
@@ -122,7 +125,9 @@ executor:
     controller_time: 1440           # minutes; the controller resubmits itself before this
     time_headroom: 600              # seconds added to the Slurm limit
     memory_headroom_mb: 1024
-    extra: {}                       # passed to sbatch verbatim
+    sbatch_args: []                 # other sbatch options, e.g. ["--constraint=avx2"]
+validation: {limits: {time: 1800, memory_mb: 4096, cores: 1}}   # Slurm limits of `validate`
+stages: []                          # [{name, function: module:fn, over: run | group, after, environment, python, limits, options}]; README "Stages"
 analyses: []                        # [{name: <analysis plugin or path.rq>, options: {}}]
 reports: []                         # [{name, query: builtin:<name> | plugin:<name> | path.rq, render: <renderer>, options: {}}]
 ```
@@ -265,14 +270,17 @@ already substituted.
 | `SOLVED` | at least one plan was returned |
 | `UNSOLVABLE` | the engine proved or reported unsolvability |
 | `COMPILED` | `compile_only` variant finished |
-| `TIMEOUT` | time limit hit (plans found before it are kept) |
-| `MEMOUT` | memory limit hit |
+| `TIMEOUT` | time limit hit: reported by the planner, or Slurm stopped the run (plans found before it are kept) |
+| `MEMOUT` | memory limit hit: the planner ran out of memory, or Slurm stopped the run |
 | `UNSUPPORTED` | an engine does not support the problem kind |
 | `ERROR` | anything else; `error` holds the message |
 
-The engine is given the remaining time as its timeout; the driver kills the
-process group two seconds after the limit, so a planner that honours its
-timeout can still return its plans.
+The worker enforces no limits. The engine is given the remaining time as its
+timeout, so a planner that honours it returns its plans and `TIMEOUT` by
+itself. On Slurm the array's `--time` and `--mem` enforce the limits; a run
+Slurm stops cannot write its result, so the controller writes it from the
+task's `sacct` state (`TIMEOUT` or `OUT_OF_MEMORY`, see below). Local runs
+have no limits.
 
 Phase times are measured inside the solving process; `resources` are measured
 by the parent for the whole process tree. Unknown values are `null`, never
@@ -307,7 +315,7 @@ validation.
 `parse_end`, `compile_end`, `solve_start`, `plan`, `solve_end`, `limit`,
 `error`.
 
-### `validation.json` (written by `collect`)
+### `validation.json` (written by the `validate` stage)
 
 ```json
 {
@@ -320,18 +328,48 @@ validation.
 }
 ```
 
-`valid` is `null` when no validator applies. `cost` is recomputed from the
-problem's quality metric (plan length when there is none). `parsed` holds
-the output of log-parser plugins.
+`valid` is `null` when no validator applies. `cost` is the value of the
+problem's quality metric from Unified Planning's plan validator (plan length
+when the problem has none); it is `null` for invalid and unvalidated plans. `parsed` holds
+the output of log-parser plugins. In the record, the values of `parsed` are
+`uplab:Metric`s of the run with `metricSource` `parsed`.
+
+### `stages/<name>/result.json` (written by a configured stage)
+
+```json
+{
+  "schema": "uplab/stage-result/1",
+  "stage": "behaviour-spaces",
+  "hash": "9c1d0e7a52b3",
+  "item": "3f2a9c01d4e7",
+  "status": "done",
+  "error": null,
+  "run": {"dimensions": "go;rc", "dropped": "", "plans": 5, "b_coverage": 4},
+  "plans": {"1": {"behaviour": "go:at(p1, l2) $$ rc:2", "go": "at(p1, l2)", "rc": "2"}}
+}
+```
+
+`item` is the run id, or the group id for a group stage (which also writes
+`stages/<name>/groups/<group>.json`). `hash` covers the stage's function,
+options, environment and the hashes of the stages it needs; an output with
+another hash is out of date and the item is run again. `status` is `failed`
+when the function raised (`error` holds the traceback). `collect` stores the
+values of a current, `done` output: those of `run` as `uplab:Metric`s of the
+run, those of `plans` as `uplab:Metric`s of the plan, with `metricSource`
+the stage's name.
 
 ## Worker (`up_lab_worker`)
 
 - `python -m up_lab_worker <run-dir>`: the **driver**. Starts
-  `python -m up_lab_worker.solve <run-dir>` in a new session with
-  `RLIMIT_AS` set from `memory_mb`, redirects stdout/stderr to the log
-  files, kills the process group when the wall-clock or CPU time limit is
-  reached, measures resources with `resource.getrusage(RUSAGE_CHILDREN)`,
-  and always writes `result.json`.
+  `python -m up_lab_worker.solve <run-dir>` in a new session, redirects
+  stdout/stderr to the log files, waits for it to end (enforcing no
+  limits), removes any process it left behind, measures resources with
+  `resource.getrusage(RUSAGE_CHILDREN)`, and writes `result.json`. Modules:
+  `process` (running and measuring), `classify` (status from what the
+  solving process reported), `files` (atomic JSON writes), `placeholders`
+  (`${…}` substitution, shared by planner parameters and stage options),
+  `machine`,
+  `problems` (loading tasks, shared with `collect`), `schema`.
 - `up_lab_worker.solve`: loads the problem, checks `supports(problem.kind)`,
   runs the pipeline, appends plans and events as they arrive, writes
   `solve.json` (its part of the result) at the end. Problems are loaded with
@@ -344,6 +382,15 @@ the output of log-parser plugins.
   `AnytimePlannerMixin.get_solutions`, distinct plans, stop at `k`;
   `planset` -> `PlanSetPlannerMixin.get_plan_set` if the engine has it,
   otherwise the anytime adapter, otherwise oneshot.
+- `python -m up_lab_worker.stage <stage.json> <item>`: the **stage
+  runner**. Reads the stage's spec (function, options, `over`, hash),
+  builds a `StageRun` per run of the item (options with placeholders filled
+  in, problem and plans as UP objects, validation results), calls the
+  function and writes `runs/<run-id>/stages/<name>/result.json` atomically.
+  `up_lab_worker.stage` is the API stage functions import (`StageRun`,
+  `StageResult`, `PlanEntry`, `per_plan`, `group_id`);
+  `up_lab_worker.stage.behaviour_spaces:score` is the built-in
+  `behaviour-spaces` stage.
 
 ### Plan-set mixin
 
@@ -378,21 +425,27 @@ timestamped; plans not reported are stamped when the call returns.
 |---|---|---|
 | `config` | core | pydantic models; `load_config(path) -> ExperimentConfig` |
 | `plugins`, `hookspecs` | core | `hook(name) -> dict[str, Callable]` merging all plugins |
-| `benchmarks` | core | clone/pin sources, layout detectors, manifest, selection |
+| `model` | core | TypedDicts of `lock.json` and `runs/index.jsonl`; re-exports the worker schema |
+| `benchmarks/` | core | `fetch` (clone and pin sources), `layouts` (detectors), `select` (manifest, selection) |
 | `envs` | core | uv environments, `lock.json` |
 | `build` | core | run matrix, `run.json`, `run.sh`, `runs/index.jsonl` |
-| `executors/local`, `executors/slurm` | core | run pending runs |
+| `stages` | core | the stages of an experiment (`Stage`: name, command, resources, hash), their items (`Layout`), and `survey` of every item's state |
+| `executors/local` | core | thread pool running ready items until no stage has one |
+| `executors/slurm/` | core | `pilot` (the only submitit user), `ledger`, `controller` |
 | `experiment` | core | `Experiment` Python API wrapping the steps |
 | `cli` | core | typer app; imports results modules lazily |
-| `validation` | results | validate one run -> `validation.json` |
-| `collect` | results | `collect(exp_dir, jobs=1)` |
+| `records/` | results | `validation` (one run -> `validation.json`), `nodes` (JSON-LD record), `collect(exp_dir, jobs=1)` |
+| `builtin/` | results | built-in plugin: `reference-cost` and `scores` analyses, csv/latex renderers |
 | `store` | results | `open_store(exp_dir, read_only=False)`, `query(exp_dir, sparql) -> DataFrame` |
 | `vocab/` | results | `context.jsonld`, `uplab.ttl` |
 | `queries/` | results | built-in `.rq` files |
 | `analysis` | results | `analyze(exp_dir, names=None)` |
 | `reports` | results | `report(exp_dir, names=None, html=False)` |
 | `notebook` | results | `write_notebook(exp_dir) -> Path` |
+| `export` | results | `tables(exp_dir) -> dict[str, DataFrame]`, `export(exp_dir) -> list[Path]` |
 | `serve` | results | `serve(exp_dir, host, port)` |
+| `mcp_server` | results | `uplab mcp <folder>`: `make_server(root)`, read-only tools over every experiment under the folder (extra `mcp`) |
+| `mcp_runner` | results | runs `run_python` code in its own process with the tables loaded; saves figures and tables to `analysis/<time>/` |
 
 ### Plugins
 
@@ -403,7 +456,6 @@ timestamped; plans not reported are stamped when the call returns.
 | Hook | Callable |
 |---|---|
 | `uplab_benchmark_layouts` | `(root: Path) -> list[dict] | None` task dicts as in the manifest, or `None` if the layout does not match |
-| `uplab_executors` | `(exp_dir: Path, config: ExperimentConfig) -> None` |
 | `uplab_analyses` | `(store, exp_dir: Path, options: dict) -> Iterable[pyoxigraph.Triple]` |
 | `uplab_renderers` | `(df: DataFrame, stem: Path, options: dict) -> list[Path]` |
 | `uplab_queries` | SPARQL text, keyed by query name |
@@ -420,26 +472,51 @@ up-lab's own `queries/<name>.rq`, then among the `uplab_queries` of plugins;
 ### Slurm submitter
 
 `uplab run` with `executor.kind: slurm` queues one small **controller job**
-and returns. The arrays do not depend on each other; Slurm schedules them
-freely. The controller:
+and returns. The controller runs the stages; the arrays it submits carry no
+Slurm dependencies, it holds an item back until its inputs are there. It:
 
-1. Reads `slurm/ledger.json` and `squeue`; pending = runs without
-   `result.json` that are not in a live array.
-2. Submits job arrays through submitit, **one run per array index**, sized to
-   `max_array_size` and throttled with `array_parallelism`, until everything
-   is queued, `max_queued` is reached or `sbatch` refuses. The ledger is
-   updated after each accepted array.
+1. Reads `slurm/ledger.json` and asks `sacct` (through submitit's watcher)
+   which array tasks are still live. An ended task whose `sacct` state is
+   `TIMEOUT` or `OUT_OF_MEMORY` was stopped by Slurm at a limit
+   (`executors/slurm/stopped.py`): a `plan` run gets a `result.json` with
+   `TIMEOUT` or `MEMOUT` (replacing an `ERROR` the worker wrote after its
+   planner was killed, keeping its plans and measurements), an item of a
+   configured stage a `failed` output; a `validate` item is resubmitted like
+   any lost one. Then it surveys every item of every stage
+   (`up_lab.stages.survey`): `done` or `failed` from its output, `queued`
+   when in a live array, `waiting` or `skipped` from the items it needs,
+   `lost` after `max_submissions` arrays without output, else `ready`. A job
+   `sacct` does not report counts as live.
+2. Submits the ready items as job arrays through submitit, earlier stages
+   first, **one item per array index**, sized to `max_array_size` and
+   throttled with `array_parallelism`, until everything is queued,
+   `max_queued` is reached or `sbatch` refuses. The ledger records the stage
+   and items of each accepted array.
 3. Sleeps `poll_interval` seconds and repeats, refilling the queue as slots
-   free up. A run whose job ended without a result is submitted again, at
-   most `max_submissions` times in total.
-4. When no run is queued or left to submit, runs `collect` and ends.
+   free up.
+4. When no item of any stage is queued, ready or waiting, runs `collect` and
+   ends.
 5. Shortly before `controller_time`, queues a new controller and ends.
 
 `UPLAB_SLURM_CONTROLLER=1 uplab run <exp-dir>` runs the same loop in the
 foreground, for clusters where a job may not call `sbatch`.
 
-Each array element executes its run's `run.sh`. The Slurm limits are the run
-limits plus headroom so the worker's own limits fire first.
+Each array element of `plan` executes its run's `run.sh`; its Slurm limits
+are the run limits plus headroom (`time_headroom`, `memory_headroom_mb`) for
+the driver and Python's start-up, so a planner that honours its time limit
+ends before Slurm stops it. One
+of `validate` runs `python -m up_lab.records.validation <run-dir>` with
+up-lab's Python; one of a configured stage runs
+`python -m up_lab_worker.stage stages/<name>/stage.json <item>` in the
+stage's environment. Both take their limits from the configuration.
+
+`executors/slurm/pilot.py` is the only module that imports submitit. Each
+array task calls a pickled `Command` (the stage's command with the item
+filled in) with up-lab's Python, without `srun`, so the controller job can
+itself call `sbatch`. Jobs are named `uplab-<experiment>-<stage>` (or
+`-controller`); each gets a folder `slurm/jobs/<job-id>/`, and `sbatch_args`
+become `#SBATCH` lines. The ledger records the Slurm job id of every array.
+`uplab` must run on the login node.
 
 ### Store
 

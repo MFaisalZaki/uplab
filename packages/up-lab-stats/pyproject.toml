@@ -7,11 +7,14 @@ name = "up-lab-stats"
 version = "0.1.0"
 description = "Planner-comparison statistics for up-lab: tests, Borda, portfolios, Lab scores."
 license = "MIT"
-requires-python = ">=3.10"
-dependencies = ["up-lab", "scipy"]
+requires-python = ">=3.12"
+dependencies = ["up-lab", "scipy", "pandas", "pyoxigraph>=0.5"]
 
 [project.entry-points.up_lab]
 stats = "up_lab_stats.plugin"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/up_lab_stats"]
+
+[tool.deptry]
+known_first_party = ["up_lab_stats"]

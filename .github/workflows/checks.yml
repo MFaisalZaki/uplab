@@ -1,0 +1,24 @@
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv sync
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run basedpyright
+      - name: complexity (no function above radon rank B)
+        run: uv run xenon --max-absolute B packages
+      - name: tests (coverage at least 80%)
+        run: uv run pytest -q --cov --cov-report=term:skip-covered

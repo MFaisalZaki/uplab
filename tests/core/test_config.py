@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pytest
 import yaml
+from conftest import raw_config
 from unified_planning.exceptions import UPException
 
-from conftest import raw_config
 from up_lab.config import UPLabError, dump_config, load_config, parse_config
 
 
@@ -39,6 +39,22 @@ def test_contract_example_is_valid() -> None:
         ({"variants": [{"name": "v", "planner": "pp"}]}, "pipeline"),
         ({"name": "has space"}, "name"),
         ({"seeds": [1, 1]}, "duplicate"),
+        ({"stages": [{"name": "mine"}]}, "needs a function"),
+        ({"stages": [{"name": "s", "function": "no-colon"}]}, "function"),
+        ({"stages": [{"name": "validate", "function": "m:f"}]}, "built in"),
+        (
+            {"stages": [{"name": "s", "function": "m:f"}] * 2},
+            "duplicate names in stages",
+        ),
+        (
+            {
+                "stages": [
+                    {"name": "a", "function": "m:f", "after": ["b"]},
+                    {"name": "b", "function": "m:f"},
+                ]
+            },
+            "neither plan, validate nor stages listed above",
+        ),
     ],
 )
 def test_invalid(bench: Path, overrides: dict, message: str) -> None:
@@ -88,3 +104,23 @@ def test_examples_are_valid(name: str, kind: str) -> None:
     root = Path(__file__).resolve().parents[2]
     config = load_config(root / "examples" / f"{name}.yaml")
     assert config.executor.kind == kind and config.name == f"demo-{name}"
+
+
+def test_builtin_stage_defaults(tmp_path: Path, bench: Path) -> None:
+    data = raw_config(bench)
+    data["stages"] = [
+        {"name": "behaviour-spaces", "options": {"dimensions": ["go"]}},
+        {"name": "mine", "function": "pkg.mod:fn", "environment": ["./stage-pkg"]},
+    ]
+    path = tmp_path / "experiment.yaml"
+    path.write_text(yaml.safe_dump(data))
+    builtin, mine = load_config(path).stages
+    assert builtin.function == "up_lab_worker.stage.behaviour_spaces:score"
+    assert (
+        builtin.environment
+        and "BehaviourSpaces4DiversityPlanning" in builtin.environment[0]
+    )
+    assert builtin.python == "3.12" and builtin.after == ["validate"]
+    assert builtin.over == "run" and builtin.limits.time == 1800
+    # local requirements are made absolute, as for planners
+    assert mine.environment == [str(tmp_path / "stage-pkg")] and mine.python is None

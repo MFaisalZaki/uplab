@@ -1,12 +1,14 @@
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import pytest
 
 from up_lab import build
 from up_lab.config import UPLabError
+from up_lab_worker.placeholders import substitute
 
 
 def test_run_id_is_the_contract_hash() -> None:
@@ -24,16 +26,16 @@ def test_substitute() -> None:
         "options": ["--seed=${seed}", {"n": "${seed}"}, 3],
         "plain": "text",
     }
-    assert build.substitute(params, values) == {
+    assert substitute(params, values) == {
         "k": 5,
         "bound": 1.5,
         "options": ["--seed=7", {"n": 7}, 3],
         "plain": "text",
     }
-    assert build.substitute("${k}", {"k": None}) is None
+    assert substitute("${k}", {"k": None}) is None
     attributes = {"task.kinds": ["rover"], "task.n": 2}
     params = {"kinds": "${task.kinds}", "missing": "${task.other}", "n": "n=${task.n}"}
-    assert build.substitute(params, attributes) == {
+    assert substitute(params, attributes) == {
         "kinds": ["rover"],
         "missing": None,
         "n": "n=2",

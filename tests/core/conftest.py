@@ -2,8 +2,9 @@
 
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Dict
+from typing import Any
 
 import pytest
 
@@ -30,9 +31,9 @@ def bench(tmp_path: Path) -> Path:
     return root
 
 
-def raw_config(bench: Path, **overrides: Any) -> Dict[str, Any]:
+def raw_config(bench: Path, **overrides: Any) -> dict[str, Any]:
     """A valid configuration as it would be written in YAML."""
-    data: Dict[str, Any] = {
+    data: dict[str, Any] = {
         "name": "demo",
         "benchmarks": [{"name": "b", "source": str(bench)}],
         "planners": [{"name": "pp", "source": ["up-pyperplan"]}],
@@ -63,6 +64,15 @@ def make_exp(tmp_path: Path, bench: Path) -> Callable[..., Any]:
                     "packages": {"up-pyperplan": "1.1.0"},
                 }
                 for p in config.planners
+            },
+            "stages": {
+                s.name: {
+                    "python": sys.executable,
+                    "source": [],
+                    "freeze_sha256": "",
+                    "packages": {},
+                }
+                for s in config.stages
             },
         }
         (exp_dir / "lock.json").write_text(json.dumps(lock))

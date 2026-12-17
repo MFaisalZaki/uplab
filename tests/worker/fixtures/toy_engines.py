@@ -1,7 +1,7 @@
 """Toy engines for the worker tests, referenced as ``toy_engines:<Class>``."""
 
 import time
-from typing import Iterator, List
+from collections.abc import Iterator
 
 import unified_planning as up
 from unified_planning.engines import Engine, PlanGenerationResult
@@ -28,7 +28,7 @@ def enumerate_plans(
             for action, params in simulator.get_applicable_actions(state):
                 successor = simulator.apply(state, action, params)
                 step = ActionInstance(action, params)
-                successors.append((successor, prefix + [step]))
+                successors.append((successor, [*prefix, step]))
         frontier = successors
 
 
@@ -57,10 +57,10 @@ class ToyEngine(Engine):
 
 
 class Sleeper(ToyEngine, OneshotPlannerMixin):
-    """Never returns in time."""
+    """Finds nothing within the time limit it is given, then says so."""
 
     def _solve(self, problem, heuristic=None, timeout=None, output_stream=None):
-        time.sleep(600)
+        time.sleep(600 if timeout is None else timeout)
         return PlanGenerationResult(Status.TIMEOUT, None, self.name)
 
 
@@ -72,12 +72,10 @@ class Crasher(ToyEngine, OneshotPlannerMixin):
 
 
 class Hog(ToyEngine, OneshotPlannerMixin):
-    """Allocates memory until it fails."""
+    """Runs out of memory (without allocating it)."""
 
     def _solve(self, problem, heuristic=None, timeout=None, output_stream=None):
-        blocks: List[bytearray] = []
-        while True:
-            blocks.append(bytearray(64 * 2**20))
+        raise MemoryError
 
 
 class Picky(ToyEngine, OneshotPlannerMixin):

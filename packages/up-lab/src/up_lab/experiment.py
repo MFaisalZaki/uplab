@@ -3,11 +3,11 @@
 import json
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any
 
 from up_lab import benchmarks, build, envs
-from up_lab.config import ExperimentConfig, UPLabError, dump_config, load_config
-from up_lab.plugins import hook
+from up_lab.config import ExperimentConfig, dump_config, load_config
+from up_lab.model import LOCK_SCHEMA, Lock
 
 
 class Experiment:
@@ -22,8 +22,8 @@ class Experiment:
 
     def __init__(
         self,
-        config: Union[ExperimentConfig, str, Path],
-        exp_dir: Union[str, Path, None] = None,
+        config: ExperimentConfig | str | Path,
+        exp_dir: str | Path | None = None,
     ):
         base = Path.cwd()
         if not isinstance(config, ExperimentConfig):
@@ -36,9 +36,7 @@ class Experiment:
         dump_config(config, self.exp_dir / "experiment.yaml")
 
     @classmethod
-    def open(
-        cls, path: Union[str, Path], exp_dir: Union[str, Path, None] = None
-    ) -> "Experiment":
+    def open(cls, path: str | Path, exp_dir: str | Path | None = None) -> "Experiment":
         """
         :param path: an experiment directory or an ``experiment.yaml``.
         :param exp_dir: the experiment directory, when ``path`` is a YAML
@@ -52,16 +50,16 @@ class Experiment:
             exp_dir = path.parent  # the resolved copy inside an experiment
         return cls(path, exp_dir)
 
-    def resolve(self, force: bool = False) -> Dict[str, Any]:
+    def resolve(self, force: bool = False) -> Lock:
         """
-        Fetches the benchmark sources, builds the planner environments and
-        writes ``lock.json``.
+        Fetches the benchmark sources, builds the environments of the
+        planners and stages and writes ``lock.json``.
 
         :param force: rebuild environments whose inputs are unchanged.
         :return: the content of ``lock.json``.
         """
-        lock = {
-            "schema": build.LOCK_SCHEMA,
+        lock: Lock = {
+            "schema": LOCK_SCHEMA,
             "benchmarks": {
                 b.name: benchmarks.fetch(b, self.exp_dir)
                 for b in self.config.benchmarks
@@ -70,11 +68,15 @@ class Experiment:
                 p.name: envs.build_env(p, self.exp_dir, force)
                 for p in self.config.planners
             },
+            "stages": {
+                s.name: envs.build_stage_env(s, self.exp_dir, force)
+                for s in self.config.stages
+            },
         }
         (self.exp_dir / "lock.json").write_text(json.dumps(lock, indent=2) + "\n")
         return lock
 
-    def build(self) -> List[str]:
+    def build(self) -> list[str]:
         """
         Writes the run directories of the run matrix.
 
@@ -83,14 +85,20 @@ class Experiment:
         return build.build(self.exp_dir, self.config)
 
     def run(self) -> None:
-        """Executes the pending runs through the configured executor."""
-        executors = hook("uplab_executors")
-        kind = self.config.executor.kind
-        if kind not in executors:
-            raise UPLabError(f"unknown executor {kind!r} (known: {sorted(executors)})")
-        executors[kind](self.exp_dir, self.config)
+        """
+        Executes the stages, the runs first: in a local process pool, or as
+        Slurm job arrays driven by a controller job.
+        """
+        if self.config.executor.kind == "slurm":
+            from up_lab.executors.slurm import run_slurm
 
-    def status(self) -> Dict[str, int]:
+            run_slurm(self.exp_dir, self.config)
+        else:
+            from up_lab.executors.local import run_local
+
+            run_local(self.exp_dir, self.config)
+
+    def status(self) -> dict[str, int]:
         """
         :return: the number of runs per state: the ``status`` of the result,
             or ``PENDING`` for runs without one.
@@ -104,17 +112,31 @@ class Experiment:
                 counts["PENDING"] += 1
         return dict(counts)
 
+    def stage_status(self) -> dict[str, dict[str, int]]:
+        """
+        :return: per stage, the number of items that are ``done``,
+            ``failed``, ``ready``, ``waiting`` (for inputs) or ``skipped``
+            (an input failed).
+        """
+        from up_lab.stages import Tracker, counts, stages, survey
+
+        found = stages(self.exp_dir, self.config)
+        per_stage = counts(survey(self.exp_dir, found, Tracker()))
+        return {
+            name: {str(s): n for s, n in of.items()} for name, of in per_stage.items()
+        }
+
     def collect(self, jobs: int = 1) -> Any:
         """
         Validates the plans and loads the store.
 
         :param jobs: number of validation processes.
         """
-        from up_lab.collect import collect
+        from up_lab.records import collect
 
         return collect(self.exp_dir, jobs=jobs)
 
-    def analyze(self, names: Optional[List[str]] = None) -> Any:
+    def analyze(self, names: list[str] | None = None) -> Any:
         """
         :param names: the analyses to run; all the configured ones if ``None``.
         """
@@ -122,7 +144,7 @@ class Experiment:
 
         return analyze(self.exp_dir, names=names)
 
-    def report(self, names: Optional[List[str]] = None, html: bool = False) -> Any:
+    def report(self, names: list[str] | None = None, html: bool = False) -> Any:
         """
         :param names: the reports to write; all the configured ones if ``None``.
         :param html: also write an HTML overview.
@@ -150,3 +172,21 @@ class Experiment:
 
         path: Path = write_notebook(self.exp_dir)
         return path
+
+    def tables(self) -> dict[str, Any]:
+        """
+        :return: the results as pandas DataFrames ``runs``, ``plans``,
+            ``tasks`` and ``metrics``; see :func:`up_lab.export.tables`.
+        """
+        from up_lab.export import tables
+
+        return tables(self.exp_dir)
+
+    def export(self) -> list[Path]:
+        """
+        :return: the CSV files written to `<exp-dir>/exports/`, one per table
+            of :meth:`tables`.
+        """
+        from up_lab.export import export
+
+        return export(self.exp_dir)

@@ -14,8 +14,9 @@
 #   uplab analyze examples/slurm.yaml
 #   uplab report  examples/slurm.yaml
 #
-# Results go to examples/experiments/demo-slurm; the controller's output and
-# the submission ledger are in its slurm/ directory.
+# Run these on the cluster's login node. Results go to
+# examples/experiments/demo-slurm; the submission ledger and every job's
+# script and logs (slurm/jobs/<job-id>/) are in its slurm/ directory.
 name: demo-slurm
 benchmarks:
   - name: tiny
@@ -47,4 +48,4 @@ executor:
     max_queued: null              # optional cap on queued runs
     controller_time: 120          # minutes; must fit the partition's time limit
     poll_interval: 30             # seconds between the controller's checks
-    extra: {}                     # any other sbatch option, e.g. {constraint: avx2}
+    sbatch_args: []               # any other sbatch options, e.g. ["--constraint=avx2"]

@@ -3,8 +3,8 @@ from pathlib import Path
 import pytest
 
 from up_lab.analysis import analyze
-from up_lab.collect import collect
 from up_lab.config import UPLabError
+from up_lab.records import collect
 from up_lab.store import load_query, query
 
 SCORES = """SELECT ?variant ?task ?request ?coverage ?quality ?agile ?par10 WHERE {

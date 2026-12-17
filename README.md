@@ -3,11 +3,11 @@
 up-lab is to the [Unified Planning](https://github.com/aiplan4eu/unified-planning)
 library what [Lab](https://lab.readthedocs.io) is to Fast Downward: it runs
 planners over benchmark tasks under time and memory limits, records everything
-about every run, and turns the records into tables and figures.
+about every run, and turns the records into tables.
 
 - Every planner lives in its own `uv` virtual environment.
-- Every run is a directory of plain files; the RDF store, tables and figures
-  are derived from them and can be rebuilt.
+- Every run is a directory of plain files; the RDF store and tables are
+  derived from them and can be rebuilt.
 - Plan validity and cost are recomputed outside the planner's process.
 - Runs execute on a local process pool or on Slurm, as job arrays submitted by a controller job.
 
@@ -19,7 +19,7 @@ The schemas and module contracts are in
 `./setup.sh` does the installation below in one step (`--example` also runs
 the example experiment, `--help` lists the options).
 
-Requirements: Python >= 3.10 and `git`. [`uv`](https://docs.astral.sh/uv/)
+Requirements: Python >= 3.12 and `git`. [`uv`](https://docs.astral.sh/uv/)
 is optional.
 
 ```sh
@@ -53,6 +53,7 @@ place of the YAML file.
 | `uplab collect <exp>` | validate plans, write the records, load the store |
 | `uplab analyze <exp>` | run the analyses |
 | `uplab report <exp>` | write the reports |
+| `uplab export <exp>` | write every run, plan, task and engine metric as CSV to `exports/` |
 | `uplab notebook <exp>` | write a marimo notebook on the store |
 | `uplab serve <exp>` | SPARQL endpoint on the store |
 
@@ -79,6 +80,66 @@ and `uplab run` can be repeated after adding tasks, variants or seeds.
 | Variant | Planner + pipeline of UP engines + parameters |
 | Request | What is asked: `mode`, `k`, `quality_bound`, `diversity` |
 | Run | task x variant x request x seed |
+| Stage | A step over every run (or group of runs) of the experiment: `plan`, `validate`, then your own |
+| Group | The runs of one task, request and seed: one per variant |
+
+## Raw data
+
+`uplab export <exp>` (also the last step of `uplab all`) writes the results
+as flat tables to `<exp-dir>/exports/`:
+
+| File | One row per | Columns |
+|---|---|---|
+| `runs.csv` | run | `run`, `benchmark`, `domain`, `problem`, `task`, `variant`, `request`, then every recorded field: status, outcome, CPU and wall times (total, parse, solve, first and last plan), peak memory, limits, problem size and kind, plan counts, best cost, scores, machine and versions, and any property an analysis added |
+| `plans.csv` | plan | the run's coordinates and `seed`, the plan's `index`, `actions` (one per line), `valid`, `cost`, `length`, `duplicate`, `duplicate_of`, `within_bound`, `found_cpu_time`, `found_wall_time`, `file` |
+| `tasks.csv` | task | `task`, `benchmark`, `domain`, `problem`, the files, the reference cost and where it comes from |
+| `metrics.csv` | run and metric | `run`, `source`, `metric`, `value`: what the engine reported |
+
+Column names are the record's terms in snake case; a property with several
+values (such as `problem_kind`) has them joined with `;`. In Python,
+`Experiment.tables()` returns the same tables as pandas DataFrames:
+
+```python
+plans = Experiment.open("examples/experiments/demo-local").tables()["plans"]
+plans.groupby(["domain", "variant"])["cost"].mean()
+```
+
+The files behind them stay in `runs/<run-id>/`: `plans/*.plan`,
+`stdout.log`, `stderr.log`, `events.jsonl`, `result.json`, `validation.json`.
+
+A plan's `cost` is the value of the problem's quality metric as Unified
+Planning's plan validator computes it, or the plan's length when the problem
+has no metric. Invalid plans, and plans no validator could check, have no
+cost.
+
+## Analysing results with an LLM
+
+`uplab mcp <folder>` serves every experiment under a folder to an LLM over
+MCP (stdio). It needs the extra:
+
+```sh
+pip install 'up-lab[mcp]'
+claude mcp add up-lab -- uplab mcp ~/experiments    # Claude Code
+```
+
+Its tools only read results; it never resolves, builds, runs or collects:
+
+| Tool | What it does |
+|---|---|
+| `list_experiments` | the resolved experiments under the folder, their runs per outcome, whether they are collected |
+| `experiment_status` | an experiment's configuration and the state of every stage |
+| `describe_tables` | the rows and columns of `runs`, `plans`, `tasks`, `metrics` |
+| `get_table` | rows of a table as CSV, with chosen columns and a pandas filter |
+| `list_queries`, `run_sparql` | the built-in SPARQL queries, and any query on the store |
+| `run_python` | Python the LLM writes, run in its own process, returning what it prints and its figures |
+
+`run_python` sees the four tables as DataFrames and `pd`, `np`, `plt`,
+`query(sparql)` and `save_table(df, name)`. It is how the LLM draws figures
+and builds tables for a paper: each open matplotlib figure is returned as an
+image and saved as PNG and PDF, and `save_table` writes CSV and LaTeX. Each
+analysis is kept in `<exp-dir>/analysis/<time>/` with its code, so it can be
+rerun. The code runs on your machine with your permissions: only connect
+the server to an LLM client you control.
 
 ## Adding a planner
 
@@ -88,7 +149,7 @@ A planner is anything `uv pip install` accepts that registers a UP engine:
 planners:
   - name: mine
     source: [./path/to/up-mine]     # PyPI spec, git URL, or local path
-    python: "3.11"                  # optional
+    python: "3.13"                  # optional
 variants:
   - name: mine-k
     planner: mine
@@ -143,15 +204,30 @@ executor:
 ```
 
 Every job the experiment submits, the controller included, carries these
-options. The experiment directory, with the planner environments in it, must
-be on a filesystem the compute nodes can see.
+options; `sbatch_args` adds any others (e.g. `["--constraint=avx2"]`). Run
+`uplab` on the cluster's login node: jobs are submitted there with
+[submitit](https://github.com/facebookincubator/submitit). The experiment
+directory, with the planner environments in it, must be on a filesystem the
+compute nodes can see.
 
 `uplab run` queues one small controller job and returns. The controller
-submits job arrays with one run per array index until everything is queued
+runs every stage (see [Stages](#stages)) as job arrays, one run or group per
+array index: it submits the items that are ready until everything is queued
 or the scheduler refuses, records what was accepted in `slurm/ledger.json`,
-and refills the queue as slots free up. When every run has ended it runs
-`uplab collect`. Before its own time limit (`controller_time`, minutes) it
-queues a new controller.
+and refills the queue as slots free up, so a run's validation and scoring
+start while other runs still plan. An item whose job ended without output is
+submitted again, up to `max_submissions` times. When every item of every
+stage has ended it runs `uplab collect`. Before its own time limit
+(`controller_time`, minutes) it queues a new controller. Each job's script
+and logs are in `slurm/jobs/<job-id>/`. The `plan` stage's Slurm limits
+come from `limits`, `validate`'s from `validation.limits`, a stage's from its
+own `limits`.
+
+Slurm enforces the limits; up-lab doesn't watch time or memory inside a run.
+The planner is told its time limit, and a run Slurm stops at `--time` or
+`--mem` is recorded from its `sacct` state as `TIMEOUT` or `MEMOUT` (plans it
+found before are kept). Local runs (`kind: local`) have no limits, so keep
+them to small checks.
 
 If your cluster does not let a job call `sbatch`, run the controller
 yourself, for example in `tmux` on the login node:
@@ -163,14 +239,14 @@ UPLAB_SLURM_CONTROLLER=1 uplab run <exp-dir>
 ## Plugins
 
 Plugins use [pluggy](https://pluggy.readthedocs.io); the entry-point group is
-`up_lab`. Each hook returns a `dict` from names to callables:
+`up_lab`. Each hook returns a `dict` from names to callables (executors are fixed:
+`local` and `slurm`):
 
 | Hook | Adds |
 |---|---|
 | `uplab_benchmark_layouts` | benchmark layouts |
-| `uplab_executors` | executors |
 | `uplab_analyses` | analyses writing triples into the store |
-| `uplab_renderers` | report renderers |
+| `uplab_renderers` | report renderers (built in: `csv`, `latex`) |
 | `uplab_queries` | saved queries, used in reports as `builtin:<name>` or `plugin:<name>` |
 | `uplab_log_parsers` | parsers of an engine's output |
 
@@ -197,6 +273,99 @@ mine = "up_mine.uplab_plugin"
 stats = "up_lab_stats.plugin"
 ```
 
+## Stages
+
+An experiment is a pipeline of stages over the same experiment directory.
+Two are built in: `plan` runs the planners and `validate` checks every plan.
+List your own after them, under `stages:`; each is a Python function that
+runs in its own environment, on Slurm as job arrays like the runs:
+
+```yaml
+stages:
+  - name: behaviour-spaces                # built in: Behaviour Spaces scoring
+    options:
+      dimensions:
+        - go
+        - [rc, {resources: "${task.resources}", min-count: 1}]
+        - [cbin, {optimal-cost: "${task.reference_cost}", q: 2.0}]
+      kappa: 3
+  - name: plan-stats
+    function: up_mine.stages:plan_stats   # module:function
+    environment: ["./up-mine"]            # pip requirements; none: up-lab's own Python
+    after: [validate]                     # the default
+    limits: {time: 600, memory_mb: 8000}  # for the Slurm array jobs
+  - name: compare
+    function: up_mine.stages:compare
+    over: group                           # all variants of one task, request and seed
+    after: [behaviour-spaces]
+```
+
+`uplab resolve` builds each stage's environment (`envs/stage-<name>`), with
+`up-lab-worker` in it. `uplab run` runs every stage in order: an item runs
+once the stages it needs (`after`) are done for it. A group stage waits until
+every item of the stages it needs has ended, then gets the runs of its group
+together, e.g. to compare planners on the same instance. `uplab status`
+shows each stage's items: `done`, `failed`, `queued`, `ready`, `waiting`,
+`lost` (left no output after `max_submissions` tries) and `skipped` (what it
+needs failed).
+
+A function gets a `StageRun` (a group function a list of them) and returns
+values for the run, for each plan, or both. They are written to
+`runs/<run-id>/stages/<name>/result.json`, and `uplab collect` stores them,
+so `uplab export` writes them as columns `<stage>.<value>` of `runs.csv` and
+`plans.csv` (and rows of `metrics.csv`). Files go to `run.output_dir()`.
+
+```python
+# up_mine/stages.py
+from up_lab_worker.stage import PlanEntry, StageResult, StageRun, per_plan
+
+def plan_stats(run: StageRun) -> StageResult:              # once per run
+    valid = [p for p in run.plans if p.valid]
+    (run.output_dir() / "notes.txt").write_text(f"{len(valid)} valid\n")
+    return StageResult(run={"valid": len(valid)},
+                       plans={p.index: {"length": len(p.actions)} for p in valid})
+
+@per_plan                                                  # once per plan
+def first_action(run: StageRun, plan: PlanEntry) -> dict:
+    return {"first": str(plan.actions[0]) if plan.actions else None}
+
+def compare(runs: list[StageRun]) -> dict[str, StageResult]:   # once per group
+    scores = {r.run["run_id"]: r.previous("behaviour-spaces")["run"]["b_coverage"]
+              for r in runs}
+    best = max(scores.values())
+    return {i: StageResult(run={"best": s == best}) for i, s in scores.items()}
+```
+
+A `StageRun` has `problem` and `plans` as Unified Planning objects (each
+plan a `PlanEntry` with `index`, `plan`, `actions`, `valid`, `cost`,
+`duplicate_of`, `file`), `options`, `run` (the `run.json`), `run_dir`,
+`output_dir()` and `previous(stage)` (an earlier stage's output).
+
+**Inputs.** Options may hold placeholders, filled in per run:
+`${task.<name>}` (a task attribute, else a task field such as
+`reference_cost`), `${request.<name>}`, `${variant.<name>}` and `${seed}`. A
+placeholder that is the whole value keeps its type (a list or dict
+attribute stays one); one with no value becomes `null`.
+
+**Behaviour Spaces.** The built-in `behaviour-spaces` stage scores each
+run's valid, distinct plans with
+[Behaviour Spaces](https://github.com/MFaisalZaki/BehaviourSpaces4DiversityPlanning)
+(installed in the stage's environment only): run values `b_coverage`,
+`b_maxsum`, `b_maxmin`, `b_novelty` (`kappa` option, default 3), and per plan
+its `behaviour` and each dimension's value. `rc`/`ru` resources may be
+`{kinds: [truck]}` (the objects of those types, or of those unary
+predicates in an untyped domain), a list of names, `{file: ...}` next to the
+domain, or `(:resource ...)` lines; `fn` functions a list or a file; `uv`
+utility goals `{"delivered(p1)": 5}`. A dimension whose input has no value
+for a task is dropped for that task: the run values `dimensions` and
+`dropped` say which were used, so compare distance-based indicators only
+between runs with the same `dimensions`.
+
+A function that raises marks its items `failed` (with the error in its
+output), and is not tried again; stages after it skip those items. Changing
+a stage's function, options or environment redoes it, and the stages after
+it, at the next `uplab run`.
+
 ## Statistics plugin
 
 `up-lab-stats` adds the planner comparisons of the benchmarking literature.
@@ -213,7 +382,7 @@ analyses:
 reports:
   - {name: tests, query: builtin:pairwise-tests, render: csv}
   - {name: portfolio, query: builtin:portfolio, render: latex}
-  - {name: anytime, query: builtin:anytime-quality, render: anytime}
+  - {name: anytime, query: builtin:anytime-quality, render: csv}
 ```
 
 Variants are compared per request and over tasks. With several seeds, the
@@ -232,16 +401,21 @@ covered runs. All analyses build on the built-in `reference-cost` and
 | `lab-scores` | Per run `uplab:labTimeScore` and `uplab:labMemoryScore`: `(log v - log U) / (log L - log U)` with `v` clamped to `[L, U]`, 0 if not covered. Time: total CPU time, `L` = 1 s, `U` = time limit. Memory: peak memory, `L` = 2000 KB, `U` = memory limit. Query `lab-scores` sums them per variant and domain. | | Downward Lab (`score_total_time`, `score_memory`) |
 
 The query `anytime-quality` returns every valid plan with the CPU time at
-which it was found, its cost and the reference cost; the renderer `anytime`
-plots from it, per variant, the sum over runs of the IPC quality score of the
-best plan found so far (reference cost / cost, at most 1) as a step function
-of time on a log axis, as PDF and PNG (options `time_limit`, `xscale`,
-`xlabel`, `ylabel`, `title`, `figsize`). The terms the analyses add to the
-vocabulary are in `up_lab_stats/vocab.ttl`.
+which it was found, its cost and the reference cost: the data of an anytime
+quality curve. up-lab draws no figures; plot the exported tables with the
+tool of your choice. The terms the analyses add to the vocabulary are in
+`up_lab_stats/vocab.ttl`.
 
 ## Development
 
 ```sh
 uv sync
+uv run pre-commit install    # checks on commit; tests before push
 uv run pytest
 ```
+
+Each commit runs ruff (lint and format, with no function above cyclomatic
+complexity 7), mypy, basedpyright, deptry and a complexity gate (no function
+above radon rank B, checked with xenon). A push also runs
+the tests, which must cover at least 80% of the code. The GitHub workflow
+`.github/workflows/checks.yml` runs the same checks.
