@@ -203,3 +203,6 @@ experiments/
 # answers of scripts/cluster-check.sh
 .cluster-check.env
 cluster-check/
+
+# editor settings
+.vscode/
