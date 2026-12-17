@@ -15,12 +15,10 @@ dependencies = [
     "pyyaml",
     "typer",
     "pluggy",
-    "slurmpilot>=0.2",
+    "submitit>=1.5",
     "pyoxigraph>=0.5",
     "pandas",
     "jinja2",
-    "matplotlib",
-    "seaborn",
 ]
 
 [project.optional-dependencies]
@@ -32,3 +30,13 @@ uplab = "up_lab.cli:app"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/up_lab"]
+
+[tool.deptry]
+known_first_party = ["up_lab"]
+
+[tool.deptry.package_module_name_map]
+pyyaml = "yaml"
+
+[tool.deptry.per_rule_ignores]
+# jinja2: pandas' to_latex needs it; marimo and oxigraph run as programs
+DEP002 = ["jinja2", "marimo", "oxigraph"]

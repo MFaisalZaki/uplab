@@ -18,12 +18,11 @@ def _():
     from pathlib import Path
 
     import marimo as mo
-    from up_lab.builtin import figure
     from up_lab.store import load_query, open_store, query
 
     exp_dir = Path(__file__).resolve().parent
     store = open_store(exp_dir, read_only=True)
-    return exp_dir, figure, load_query, mo, query, store
+    return exp_dir, load_query, mo, query, store
 
 
 @app.cell
@@ -42,12 +41,6 @@ def _(load_query, mo, query, store):
 """
 
 _FOOTER = '''
-
-@app.cell
-def _(figure, mo, runtimes):
-    mo.vstack([mo.md("## Solved runs over time"), figure("cactus", runtimes, {})])
-    return
-
 
 @app.cell
 def _(mo):

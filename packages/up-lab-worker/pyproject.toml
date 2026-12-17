@@ -12,3 +12,10 @@ dependencies = ["unified-planning>=1.2"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/up_lab_worker"]
+
+[tool.deptry]
+known_first_party = ["up_lab_worker"]
+
+[tool.deptry.per_rule_ignores]
+# installed only in the environment of the behaviour-spaces stage
+DEP001 = ["behaviour_spaces"]

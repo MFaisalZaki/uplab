@@ -40,7 +40,7 @@ REPORTS: list[dict[str, Any]] = [
 REPORTS += [
     {"name": "portfolio", "query": "plugin:portfolio", "render": "csv"},
     {"name": "lab-scores", "query": "builtin:lab-scores", "render": "latex"},
-    {"name": "anytime", "query": "builtin:anytime-quality", "render": "anytime"},
+    {"name": "anytime", "query": "builtin:anytime-quality", "render": "csv"},
 ]
 ANALYSES = ["optimality-claims", "pairwise-tests", "double-hits", "domain-scores"]
 ANALYSES += ["portfolio", "lab-scores"]

@@ -40,7 +40,9 @@ def test_resolve_build_run_status(yaml_file: Path, tmp_path: Path) -> None:
         launcher.write_text(STUB)
     assert runner.invoke(app, ["run", str(exp_dir)]).exit_code == 0
     status = runner.invoke(app, ["status", str(exp_dir / "experiment.yaml")])
-    assert status.output.split() == ["SOLVED", "6"]
+    assert status.output.split()[:2] == ["SOLVED", "6"]
+    assert "plan                 6 done" in status.output
+    assert "validate             6 done" in status.output
 
 
 def test_dir_option_and_errors(yaml_file: Path, tmp_path: Path) -> None:

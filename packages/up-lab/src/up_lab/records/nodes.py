@@ -2,7 +2,7 @@
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -137,9 +137,18 @@ class RunFiles:
     validation: dict[str, Any]
     found: dict[int, dict[str, Any]]
     """``plans.jsonl`` lines by plan index."""
+    stages: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """Outputs of the stages that succeeded, by stage name."""
 
     @classmethod
-    def load(cls, run_dir: Path) -> "RunFiles":
+    def load(
+        cls, run_dir: Path, stage_hashes: dict[str, str] | None = None
+    ) -> "RunFiles":
+        """
+        :param run_dir: the run directory.
+        :param stage_hashes: the configured stages and the hash of each; an
+            output of another definition of a stage is left out.
+        """
         plans_file = run_dir / "plans.jsonl"
         lines = plans_file.read_text().splitlines() if plans_file.exists() else []
         found = {e["index"]: e for e in map(json.loads, filter(str.strip, lines))}
@@ -148,6 +157,7 @@ class RunFiles:
             result=json.loads((run_dir / "result.json").read_text()),
             validation=json.loads((run_dir / "validation.json").read_text()),
             found=found,
+            stages=_stage_outputs(run_dir, stage_hashes or {}),
         )
 
     @property
@@ -201,14 +211,23 @@ def _metric_nodes(owner: list[Any], sources: dict[str, dict[str, Any]]) -> list[
     ]
 
 
-def _processed(files: RunFiles, index: int | None = None) -> dict[str, Any]:
-    """The values of each plan processor for the run, or for plan `index`."""
-    processed = files.validation.get("postprocess") or {}
+def _stage_outputs(run_dir: Path, hashes: dict[str, str]) -> dict[str, Any]:
+    outputs = {}
+    for name, wanted in hashes.items():
+        path = run_dir / "stages" / name / "result.json"
+        output = json.loads(path.read_text()) if path.exists() else None
+        if output and output.get("hash") == wanted and output["status"] == "done":
+            outputs[name] = output
+    return outputs
+
+
+def _stage_values(files: RunFiles, index: int | None = None) -> dict[str, Any]:
+    """The values of each stage for the run, or for plan `index`."""
     if index is None:
-        return {name: result.get("run") or {} for name, result in processed.items()}
+        return {name: out.get("run") or {} for name, out in files.stages.items()}
     return {
-        name: (result.get("plans") or {}).get(str(index)) or {}
-        for name, result in processed.items()
+        name: (out.get("plans") or {}).get(str(index)) or {}
+        for name, out in files.stages.items()
     }
 
 
@@ -217,7 +236,7 @@ def _metrics(files: RunFiles) -> list[Node]:
     sources = {
         "engine": engine.get("metrics") or {},
         "parsed": files.validation.get("parsed") or {},
-        **_processed(files),
+        **_stage_values(files),
     }
     return _metric_nodes([files.experiment, files.run["run_id"]], sources)
 
@@ -359,22 +378,25 @@ def plan_nodes(files: RunFiles, ids: dict[str, str]) -> list[Node]:
                 "withinBound": plan["within_bound"],
                 "metric": _metric_nodes(
                     [exp, run_id, plan["index"]],
-                    _processed(files, plan["index"]),
+                    _stage_values(files, plan["index"]),
                 ),
             }
         )
     return nodes
 
 
-def build_record(run_dir: Path, context: dict[str, Any]) -> Node:
+def build_record(
+    run_dir: Path, context: dict[str, Any], stage_hashes: dict[str, str] | None = None
+) -> Node:
     """
     Merges the files of a validated run into one JSON-LD document.
 
     :param run_dir: the run directory.
     :param context: the JSON-LD context to inline.
+    :param stage_hashes: the configured stages and their hashes.
     :return: the document, with one node per resource.
     """
-    files = RunFiles.load(run_dir)
+    files = RunFiles.load(run_dir, stage_hashes)
     ids = files.ids()
     nodes = [
         run_node(files, ids),

@@ -1,4 +1,4 @@
-"""The Slurm executor, on top of slurmpilot."""
+"""The Slurm executor, on top of submitit."""
 
 from up_lab.executors.slurm.controller import run_slurm
 

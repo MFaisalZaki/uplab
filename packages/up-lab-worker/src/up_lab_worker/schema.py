@@ -10,6 +10,8 @@ from typing import Any, Literal, NotRequired, TypedDict
 
 RUN_SCHEMA = "uplab/run/1"
 RESULT_SCHEMA = "uplab/result/1"
+STAGE_SCHEMA = "uplab/stage/1"
+STAGE_RESULT_SCHEMA = "uplab/stage-result/1"
 
 RunStatus = Literal[
     "SOLVED", "UNSOLVABLE", "COMPILED", "TIMEOUT", "MEMOUT", "UNSUPPORTED", "ERROR"
@@ -143,6 +145,37 @@ class Result(TypedDict):
     plans: PlanSummary
     engine: EngineInfo
     machine: dict[str, Any]
+
+
+class StageSpec(TypedDict):
+    """``stages/<name>/stage.json``: what the stage runner needs of a stage."""
+
+    schema: str
+    name: str
+    function: str
+    """``module:attribute`` of the stage function."""
+    over: Literal["run", "group"]
+    after: list[str]
+    options: dict[str, Any]
+    """As configured: placeholders are replaced per run by the runner."""
+    hash: str
+    """Of everything above that decides the stage's output."""
+    exp_dir: str
+
+
+class StageOutput(TypedDict):
+    """``runs/<id>/stages/<name>/result.json``: a stage's output for one run."""
+
+    schema: str
+    stage: str
+    hash: str
+    item: str
+    """The run id, or the group id of a group stage."""
+    status: Literal["done", "failed"]
+    error: str | None
+    run: dict[str, Any]
+    plans: dict[str, dict[str, Any]]
+    """Values per plan index (a string, as JSON keys are)."""
 
 
 def empty_solve_output() -> SolveOutput:

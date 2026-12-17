@@ -35,6 +35,12 @@ repos:
         language: system
         types: [python]
         pass_filenames: false
+      - id: dependencies
+        name: deptry (imports match each package's declared dependencies)
+        entry: bash -c 'for p in packages/*/; do (cd "$p" && uv run --no-sync deptry .) || exit 1; done'
+        language: system
+        files: (\.py|pyproject\.toml)$
+        pass_filenames: false
       - id: tests
         name: tests (coverage at least 80%)
         entry: uv run pytest -q --cov --cov-report=term:skip-covered

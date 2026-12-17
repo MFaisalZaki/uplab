@@ -1,8 +1,9 @@
 """Validation of the plans of one run, outside the planner's process."""
 
 import json
+import sys
 import warnings
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Hashable
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -23,7 +24,7 @@ from unified_planning.shortcuts import PlanValidator, get_environment
 
 from up_lab.model import RunSpec
 from up_lab.plugins import hook
-from up_lab.postprocess import PlanEntry, run_processors
+from up_lab_worker.files import write_json
 from up_lab_worker.plans import canonical_plan, read_plan
 from up_lab_worker.problems import load_problem
 
@@ -132,7 +133,6 @@ class _Checked:
     key: Hashable
     """Equal for the same plan, to find duplicates."""
     validator: str | None = None
-    plan: Plan | None = None
 
 
 def _check(problem: AbstractProblem | None, path: Path, length: int | None) -> _Checked:
@@ -153,7 +153,6 @@ def _check(problem: AbstractProblem | None, path: Path, length: int | None) -> _
         length=len(actions) if actions is not None else length,
         key=canonical_plan(plan),
         validator=validator,
-        plan=plan,
     )
 
 
@@ -163,17 +162,6 @@ def _load(run: RunSpec, run_dir: Path) -> AbstractProblem | None:
     except Exception as error:  # the plans stay unvalidated
         warnings.warn(f"{run_dir.name}: cannot load the problem: {error}", stacklevel=3)
         return None
-
-
-def _entry(path: Path, checked: _Checked, plan: dict[str, Any]) -> PlanEntry:
-    return PlanEntry(
-        index=plan["index"],
-        file=path,
-        plan=checked.plan,
-        valid=checked.valid,
-        cost=checked.cost,
-        duplicate_of=plan["duplicate_of"],
-    )
 
 
 def _summary(plans: list[dict[str, Any]]) -> dict[str, Any]:
@@ -194,15 +182,11 @@ def _entries(run_dir: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in lines if line.strip()]
 
 
-def validate_run(
-    run_dir: str | Path, postprocess: Sequence[Mapping[str, Any]] = ()
-) -> dict[str, Any]:
+def validate_run(run_dir: str | Path) -> dict[str, Any]:
     """
-    Validates the plans of a done run, runs the plan processors on them and
-    writes its ``validation.json``.
+    Validates the plans of a done run and writes its ``validation.json``.
 
     :param run_dir: the run directory.
-    :param postprocess: the ``postprocess:`` entries of the experiment.
     :return: the content of ``validation.json``.
     """
     run_dir = Path(run_dir)
@@ -216,7 +200,7 @@ def validate_run(
     reference = run["task"].get("reference_cost")
     validator = None
     first: dict[Hashable, int] = {}
-    plans, found = [], []
+    plans = []
     for entry in entries:
         checked = _check(problem, run_dir / entry["file"], entry.get("length"))
         validator = checked.validator or validator
@@ -236,11 +220,6 @@ def validate_run(
                 "within_bound": within,
             }
         )
-        found.append(_entry(run_dir / entry["file"], checked, plans[-1]))
-    # Also with no processor: removes the output of earlier ones.
-    processed = run_processors(
-        list(postprocess), run=run, run_dir=run_dir, problem=problem, plans=found
-    )
     validation = {
         "schema": SCHEMA,
         "run_id": run["run_id"],
@@ -248,8 +227,11 @@ def validate_run(
         "plans": plans,
         "summary": _summary(plans),
         "parsed": _parsed(run, run_dir),
-        "postprocess_config": [dict(config) for config in postprocess],
-        "postprocess": processed,
     }
-    (run_dir / "validation.json").write_text(json.dumps(validation, indent=2) + "\n")
+    # written whole or not at all: its presence means the run is validated
+    write_json(run_dir / "validation.json", validation)
     return validation
+
+
+if __name__ == "__main__":  # the stage ``validate``: one run directory
+    validate_run(sys.argv[1])

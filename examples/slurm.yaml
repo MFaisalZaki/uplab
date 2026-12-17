@@ -16,7 +16,7 @@
 #
 # Run these on the cluster's login node. Results go to
 # examples/experiments/demo-slurm; the submission ledger and every job's
-# script and logs (slurm/jobs/<job-name>/) are in its slurm/ directory.
+# script and logs (slurm/jobs/<job-id>/) are in its slurm/ directory.
 name: demo-slurm
 benchmarks:
   - name: tiny

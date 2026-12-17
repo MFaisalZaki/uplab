@@ -1,4 +1,4 @@
-"""Reports: saved queries rendered to tables and figures."""
+"""Reports: saved queries rendered to tables."""
 
 import subprocess
 import sys
@@ -15,7 +15,7 @@ DEFAULT_REPORTS: list[dict[str, Any]] = [
     {"name": "coverage", "query": "builtin:coverage", "render": "latex"},
     {"name": "scores", "query": "builtin:scores", "render": "csv"},
     {"name": "scores", "query": "builtin:scores", "render": "latex"},
-    {"name": "runtimes", "query": "builtin:runtimes", "render": "cactus"},
+    {"name": "runtimes", "query": "builtin:runtimes", "render": "csv"},
     {"name": "errors", "query": "builtin:errors", "render": "csv"},
 ]
 

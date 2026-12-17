@@ -1,36 +1,29 @@
 """
-The only module that talks to Slurm, through slurmpilot.
+The only module that talks to Slurm, through submitit.
 
-slurmpilot runs ``sbatch`` and ``sacct`` on this machine (its ``local``
-cluster): up-lab is run on the login node, and the experiment directory is
-on a filesystem the compute nodes see. slurmpilot keeps one folder per job
-under ``<exp-dir>/slurm/jobs``.
+submitit runs ``sbatch`` and ``sacct`` on this machine: up-lab is run on the
+login node, and the experiment directory is on a filesystem the compute
+nodes see. submitit keeps each job's script, logs and pickled call under
+``<exp-dir>/slurm/jobs``.
 """
 
-import itertools
+import os
 import re
-import shlex
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from slurmpilot import JobCreationInfo, SlurmPilot
-from slurmpilot.config import Config
-from slurmpilot.slurmpilot import LOCAL_CLUSTER, TERMINAL_STATES
+import submitit
+from submitit.core.utils import FailedJobError
+from submitit.slurm.slurm import SlurmInfoWatcher
 
 from up_lab.config import SlurmConfig
+from up_lab.stages import ITEM, Resources, Stage
 
 DEFAULT_MAX_ARRAY_SIZE = 1000
 CONTROLLER_ENV = "UPLAB_SLURM_CONTROLLER"
-
-# An array task gets its line of `python_args` as arguments; the launcher
-# turns a run id into the run's `run.sh` and replaces itself with it.
-LAUNCHER = """import os, sys
-run_sh = os.path.join({runs!r}, sys.argv[1], "run.sh")
-os.execv(run_sh, [run_sh])
-"""
 
 
 class SbatchRefused(Exception):
@@ -38,12 +31,19 @@ class SbatchRefused(Exception):
 
 
 @dataclass(frozen=True)
-class JobResources:
-    """What one job (or one array task) asks Slurm for."""
+class Command:
+    """
+    What one job (or array task) executes: a stage's command, its ``{item}``
+    replaced by the task's item. submitit pickles it into the job folder and
+    calls it on the compute node with up-lab's Python.
+    """
 
-    minutes: int
-    memory_mb: int | None = None
-    cpus: int = 1
+    argv: tuple[str, ...]
+    env: dict[str, str] = field(default_factory=dict)
+
+    def __call__(self, item: str = "") -> int:
+        argv = [part.replace(ITEM, item) for part in self.argv]
+        return subprocess.run(argv, env=os.environ | self.env, check=True).returncode
 
 
 def max_array_size() -> int:
@@ -61,6 +61,19 @@ def max_array_size() -> int:
     return max(int(match.group(1)) - 1, 1) if match else DEFAULT_MAX_ARRAY_SIZE
 
 
+def sbatch_options(args: list[str]) -> dict[str, Any]:
+    """
+    :param args: sbatch options as on the command line, e.g.
+        ``["--constraint=avx2", "--exclusive"]``.
+    :return: them as submitit's ``additional_parameters``.
+    """
+    options: dict[str, Any] = {}
+    for arg in args:
+        key, sep, value = arg.lstrip("-").partition("=")
+        options[key] = value if sep else True
+    return options
+
+
 class Pilot:
     """
     Submits the jobs of one experiment and asks for their state.
@@ -72,97 +85,79 @@ class Pilot:
 
     def __init__(self, exp_dir: Path, name: str, slurm: SlurmConfig):
         self.exp_dir = exp_dir
-        self.root = exp_dir / "slurm"
+        self.folder = exp_dir / "slurm" / "jobs" / "%j"
         self.name = name
         self.slurm = slurm
-        config = Config(local_path=self.root)
-        self._pilot = SlurmPilot(config=config, clusters=[LOCAL_CLUSTER])
+        self._watcher = SlurmInfoWatcher(delay_s=0)  # ours: asks sacct on demand
 
-    def _jobname(self, kind: str) -> str:
-        jobs = self.root / "jobs"
-        start = len(list(jobs.iterdir())) if jobs.is_dir() else 0
-        for n in itertools.count(start):
-            name = f"uplab-{self.name}-{kind}-{n:04d}"
-            if not (jobs / name).exists():
-                return name
-        raise AssertionError("unreachable")
+    def _executor(self, kind: str, resources: Resources) -> submitit.SlurmExecutor:
+        executor = submitit.SlurmExecutor(folder=self.folder, max_num_timeout=0)
+        parameters: dict[str, Any] = {
+            "job_name": f"uplab-{self.name}-{kind}",
+            "partition": self.slurm.partition,
+            "qos": self.slurm.qos,
+            "account": self.slurm.account,
+            "time": resources.minutes,
+            "cpus_per_task": resources.cpus,
+            "mem": f"{resources.memory_mb}M" if resources.memory_mb else None,
+            "array_parallelism": self.slurm.array_parallelism,
+            "additional_parameters": sbatch_options(self.slurm.sbatch_args),
+            "use_srun": False,  # one task per job; and the controller may sbatch
+        }
+        given = {k: v for k, v in parameters.items() if v is not None}
+        executor.update_parameters(**given)
+        return executor
 
-    def _source(self, kind: str, filename: str, text: str) -> Path:
-        """Writes the entrypoint slurmpilot copies into the job folder."""
-        src = self.root / "src" / kind
-        src.mkdir(parents=True, exist_ok=True)
-        (src / filename).write_text(text)
-        return src
-
-    def _submit(self, job: JobCreationInfo) -> str:
-        try:
-            self._pilot.schedule_job(job)
-        except RuntimeError as error:  # slurmpilot's report of a failed sbatch
-            raise SbatchRefused(str(error)) from error
-        return job.jobname
-
-    def _job(self, kind: str, resources: JobResources, **more: Any) -> JobCreationInfo:
-        options = [f"--qos={self.slurm.qos}"] if self.slurm.qos else []
-        options += self.slurm.sbatch_args
-        return JobCreationInfo(
-            jobname=self._jobname(kind),
-            cluster=LOCAL_CLUSTER,
-            partition=self.slurm.partition,
-            account=self.slurm.account,
-            n_cpus=resources.cpus,
-            mem=resources.memory_mb,
-            max_runtime_minutes=resources.minutes,
-            sbatch_arguments=" ".join(options) or None,
-            **more,
-        )
-
-    def submit_array(self, run_ids: list[str], resources: JobResources) -> str:
+    def submit_array(self, stage: Stage, items: list[str]) -> str:
         """
-        Submits one job array, one run per array index.
+        Submits one job array of a stage, one item per array index.
 
-        :param run_ids: the runs, in array order.
-        :param resources: what each array task asks for.
-        :return: the job name.
+        :param stage: the stage: its command and resources.
+        :param items: its items, in array order.
+        :return: the job id of the array.
         :raises SbatchRefused: when ``sbatch`` does not accept the array.
         """
-        launcher = LAUNCHER.format(runs=str(self.exp_dir / "runs"))
-        job = self._job(
-            "array",
-            resources,
-            src_dir=str(self._source("array", "launch.py", launcher)),
-            entrypoint="launch.py",
-            python_binary=sys.executable,
-            python_args=run_ids,
-            n_concurrent_jobs=self.slurm.array_parallelism,
-        )
-        return self._submit(job)
+        executor = self._executor(stage.name, stage.resources)
+        try:
+            jobs = executor.map_array(Command(stage.command), items)
+        except FailedJobError as error:
+            raise SbatchRefused(str(error).strip()) from error
+        return str(jobs[0].job_id).split("_")[0]
 
     def submit_controller(self) -> str:
         """
         Submits the controller job: ``uplab run`` with ``UPLAB_SLURM_CONTROLLER``.
 
-        :return: the job name.
+        :return: its job id.
         :raises SbatchRefused: when ``sbatch`` does not accept the job.
         """
-        command = [sys.executable, "-m", "up_lab.cli", "run", str(self.exp_dir)]
-        script = f"export {CONTROLLER_ENV}=1\nexec {shlex.join(command)}\n"
-        job = self._job(
-            "controller",
-            JobResources(minutes=self.slurm.controller_time),
-            src_dir=str(self._source("controller", "controller.sh", script)),
-            entrypoint="controller.sh",
+        argv = (sys.executable, "-m", "up_lab.cli", "run", str(self.exp_dir))
+        executor = self._executor(
+            "controller", Resources(minutes=self.slurm.controller_time)
         )
-        return self._submit(job)
+        try:
+            job = executor.submit(Command(argv, {CONTROLLER_ENV: "1"}))
+        except FailedJobError as error:
+            raise SbatchRefused(str(error).strip()) from error
+        return str(job.job_id)
 
-    def live(self, jobnames: list[str]) -> set[str]:
+    def states(self, tasks: list[str]) -> dict[str, str]:
         """
-        :param jobnames: names of submitted jobs.
-        :return: those not known to have ended. A job ``sacct`` does not
-            report (yet) counts as live, so that it is never submitted twice.
+        :param tasks: ids of submitted jobs or array tasks.
+        :return: the ``sacct`` state of each, ``UNKNOWN`` for a task
+            ``sacct`` does not report (yet).
         """
-        states = self._pilot.status(jobnames)
-        return {
-            name
-            for name, state in zip(jobnames, states, strict=True)
-            if state not in TERMINAL_STATES
-        }
+        for task in tasks:
+            self._watcher.register_job(task)
+        self._watcher.update()
+        return {t: self._watcher.get_state(t, mode="cache") for t in tasks}
+
+
+INCOMPLETE = ("READY", "PENDING", "RUNNING", "UNKNOWN", "REQUEUED", "COMPLETING")
+"""States of a task that has not ended. ``UNKNOWN`` (not reported yet) is one,
+so that a task is never submitted twice."""
+
+
+def ended(state: str) -> bool:
+    """:return: whether a task in this ``sacct`` state has ended."""
+    return state.split(" ", maxsplit=1)[0].upper() not in (*INCOMPLETE, "PREEMPTED")

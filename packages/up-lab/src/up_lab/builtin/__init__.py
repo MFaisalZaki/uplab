@@ -1,6 +1,5 @@
-"""Built-in analyses, renderers and figures."""
+"""Built-in analyses and renderers."""
 
 from up_lab.builtin.analyses import triple
-from up_lab.builtin.figures import figure, save_figure
 
-__all__ = ["figure", "save_figure", "triple"]
+__all__ = ["triple"]

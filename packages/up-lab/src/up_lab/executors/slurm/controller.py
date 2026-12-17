@@ -1,100 +1,108 @@
 """
-The Slurm executor: a controller job submits job arrays, one run per array
-index, refills the queue as slots free up, resubmits runs that ended without
-a result, and runs ``collect`` when every run has ended.
+The Slurm executor: a controller job runs every stage of the experiment as
+job arrays, one item per array index. It refills the queue as slots free up,
+submits the items whose inputs are ready, submits items that ended without
+output again (up to ``max_submissions`` times), queues a new controller job
+shortly before its own time limit, and runs ``collect`` when every item of
+every stage has ended.
 """
 
-import math
 import os
 import shutil
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
-from up_lab.build import pending
 from up_lab.config import ExperimentConfig, UPLabError
+from up_lab.executors.local import report
 from up_lab.executors.slurm.ledger import Array, Ledger
 from up_lab.executors.slurm.pilot import (
     CONTROLLER_ENV,
-    JobResources,
     Pilot,
     SbatchRefused,
+    ended,
     max_array_size,
+)
+from up_lab.executors.slurm.stopped import record_stop
+from up_lab.stages import (
+    Layout,
+    Stage,
+    States,
+    Tracker,
+    counts,
+    ready,
+    stages,
+    survey,
+    unfinished,
 )
 
 
-@dataclass(frozen=True)
-class Queue:
-    """The state of the runs with respect to Slurm."""
-
-    queued: int
-    """Unfinished runs in a live array."""
-    todo: list[str]
-    """Runs to submit."""
-    lost: list[str]
-    """Runs submitted ``max_submissions`` times that never left a result."""
-
-
-def run_resources(config: ExperimentConfig) -> JobResources:
+class Watch:
     """
-    :param config: the experiment.
-    :return: what an array task asks for: the run limits plus headroom, so
-        that the worker's own limits fire first.
+    What the controller knows across its polls: the array tasks known to
+    have ended (``sacct`` is not asked about them again) and the outputs
+    found.
     """
-    slurm, limits = config.executor.slurm, config.limits
-    return JobResources(
-        minutes=math.ceil((limits.time + slurm.time_headroom) / 60),
-        memory_mb=limits.memory_mb + slurm.memory_headroom_mb,
-        cpus=limits.cores,
-    )
+
+    def __init__(self, exp_dir: Path, found: list[Stage], max_submissions: int):
+        self.exp_dir, self.found = exp_dir, found
+        self.layout = Layout.read(exp_dir)
+        self.ended: set[str] = set()
+        self.tracker = Tracker(max_attempts=max_submissions)
+
+    def survey(self, ledger: Ledger, pilot: Pilot) -> States:
+        """:return: the state of every item of every stage now."""
+        tasks = ledger.tasks()
+        asked = [task for task in tasks if task not in self.ended]
+        found = pilot.states(asked) if asked else {}
+        live = set()
+        for task, state in found.items():
+            if not ended(state):
+                live.add(task)
+            elif record_stop(self.exp_dir, *tasks[task], state):
+                print(f"{tasks[task][0]} {tasks[task][1]}: Slurm stopped it ({state})")
+        self.ended.update(set(asked) - live)
+        self.tracker.live = {tasks[task] for task in live}
+        self.tracker.attempts = ledger.attempts()
+        return survey(self.exp_dir, self.found, self.tracker, self.layout)
 
 
-def survey(exp_dir: Path, ledger: Ledger, pilot: Pilot, max_submissions: int) -> Queue:
+def _queued(states: States) -> int:
+    return sum(of.get("queued", 0) for of in counts(states).values())
+
+
+def fill(
+    pilot: Pilot,
+    ledger: Ledger,
+    states: States,
+    found: list[Stage],
+    config: ExperimentConfig,
+) -> int:
     """
-    :param exp_dir: the experiment directory.
-    :param ledger: the arrays submitted so far.
-    :param pilot: asked which of them are live.
-    :param max_submissions: submissions after which a run is given up.
-    :return: what is queued, what to submit and what was given up.
-    """
-    unfinished = pending(exp_dir)
-    open_runs = set(unfinished)
-    unsettled = [a.jobname for a in ledger.arrays if open_runs.intersection(a.run_ids)]
-    in_live = ledger.runs_in(pilot.live(unsettled)) if unsettled else set()
-    attempts = ledger.attempts()
-    waiting = [r for r in unfinished if r not in in_live]
-    return Queue(
-        queued=len(in_live & open_runs),
-        todo=[r for r in waiting if attempts[r] < max_submissions],
-        lost=[r for r in waiting if attempts[r] >= max_submissions],
-    )
+    Submits arrays of the ready items, earlier stages first, until all are
+    queued, ``max_queued`` is reached or ``sbatch`` refuses. The ledger is
+    saved after each array.
 
-
-def fill(pilot: Pilot, ledger: Ledger, queue: Queue, config: ExperimentConfig) -> Queue:
-    """
-    Submits arrays of the runs to submit until all are queued, ``max_queued``
-    is reached or ``sbatch`` refuses. The ledger is saved after each array.
-
-    :return: the queue after the submissions.
+    :return: the number of items queued after the submissions.
     """
     slurm = config.executor.slurm
     size = slurm.max_array_size or max_array_size()
-    resources = run_resources(config)
-    queued, todo = queue.queued, list(queue.todo)
-    while todo:
-        room = size if slurm.max_queued is None else slurm.max_queued - queued
-        chunk = todo[: min(size, room)]
-        if not chunk:
-            break
-        try:
-            jobname = pilot.submit_array(chunk, resources)
-        except SbatchRefused as error:
-            print(f"sbatch refused an array of {len(chunk)} runs: {error}")
-            break
-        ledger.add(Array(jobname, chunk))
-        todo = todo[len(chunk) :]
-        queued += len(chunk)
-    return Queue(queued, todo, queue.lost)
+    queued = _queued(states)
+    for stage, items in ready(states, found):
+        start = 0
+        while start < len(items):
+            room = size if slurm.max_queued is None else slurm.max_queued - queued
+            chunk = items[start : start + min(size, room)]
+            if not chunk:
+                return queued
+            try:
+                job_id = pilot.submit_array(stage, chunk)
+            except SbatchRefused as error:
+                print(f"sbatch refused {len(chunk)} {stage.name} items: {error}")
+                return queued
+            ledger.add(Array(job_id, stage.name, chunk))
+            start += len(chunk)
+            queued += len(chunk)
+    return queued
 
 
 def queue_controller(pilot: Pilot, ledger: Ledger) -> bool:
@@ -104,7 +112,7 @@ def queue_controller(pilot: Pilot, ledger: Ledger) -> bool:
     :return: whether ``sbatch`` accepted it.
     """
     try:
-        jobname = pilot.submit_controller()
+        job_id = pilot.submit_controller()
     except SbatchRefused as error:
         print(
             f"Could not queue the controller job ({error}).\n"
@@ -112,9 +120,9 @@ def queue_controller(pilot: Pilot, ledger: Ledger) -> bool:
             f"  {CONTROLLER_ENV}=1 uplab run {pilot.exp_dir}"
         )
         return False
-    ledger.controller = jobname
+    ledger.controller = job_id
     ledger.save()
-    print(f"controller job {jobname} submits the runs and then collects")
+    print(f"controller job {job_id} runs the stages and then collects")
     return True
 
 
@@ -126,12 +134,12 @@ def _forget_own_slurm_settings() -> None:
         del os.environ[name]
 
 
-def _finish(exp_dir: Path, queue: Queue, max_submissions: int) -> None:
-    if queue.lost:
-        print(
-            f"{len(queue.lost)} runs left no result after "
-            f"{max_submissions} submissions: {' '.join(queue.lost)}"
-        )
+def _finish(exp_dir: Path, states: States, max_submissions: int) -> None:
+    per_stage = counts(states)
+    report(per_stage)
+    lost = sum(of.get("lost", 0) for of in per_stage.values())
+    if lost:
+        print(f"{lost} items left no output after {max_submissions} submissions")
     from up_lab import records
 
     records.collect(exp_dir)
@@ -139,9 +147,9 @@ def _finish(exp_dir: Path, queue: Queue, max_submissions: int) -> None:
 
 def control(exp_dir: Path, config: ExperimentConfig) -> None:
     """
-    The controller loop: submit arrays, wait, refill; collect when no run is
-    queued or left to submit. Inside a Slurm job it queues a new controller
-    shortly before its own time limit and ends.
+    The controller loop: submit arrays, wait, refill; collect when no item
+    of any stage is queued or can still run. Inside a Slurm job it queues a
+    new controller shortly before its own time limit and ends.
 
     :param exp_dir: the experiment directory.
     :param config: the experiment.
@@ -152,17 +160,17 @@ def control(exp_dir: Path, config: ExperimentConfig) -> None:
     deadline = time.monotonic() + budget - margin
     in_job = "SLURM_JOB_ID" in os.environ
     _forget_own_slurm_settings()
+    found = stages(exp_dir, config)
     pilot = Pilot(exp_dir, config.name, slurm)
+    watch = Watch(exp_dir, found, slurm.max_submissions)
     while True:
         ledger = Ledger.load(exp_dir)
-        queue = survey(exp_dir, ledger, pilot, slurm.max_submissions)
-        queue = fill(pilot, ledger, queue, config)
-        print(
-            f"{queue.queued} runs queued, {len(queue.todo)} not yet queued", flush=True
-        )
-        if not queue.queued and not queue.todo:
-            _finish(exp_dir, queue, slurm.max_submissions)
+        states = watch.survey(ledger, pilot)
+        if not unfinished(states):
+            _finish(exp_dir, states, slurm.max_submissions)
             return
+        queued = fill(pilot, ledger, states, found, config)
+        print(f"{queued} items queued", flush=True)
         if in_job and time.monotonic() >= deadline:
             queue_controller(pilot, ledger)
             return
@@ -185,9 +193,10 @@ def run_slurm(exp_dir: Path, config: ExperimentConfig) -> None:
         raise UPLabError("sbatch not found: run uplab on the Slurm login node")
     pilot = Pilot(exp_dir, config.name, config.executor.slurm)
     ledger = Ledger.load(exp_dir)
-    if ledger.controller and pilot.live([ledger.controller]):
+    controller = ledger.controller
+    if controller and not ended(pilot.states([controller])[controller]):
         print(f"controller job {ledger.controller} is already queued")
-    elif not pending(exp_dir):
-        print("every run has a result")
+    elif not unfinished(survey(exp_dir, stages(exp_dir, config), Tracker())):
+        print("every stage is done")
     else:
         queue_controller(pilot, ledger)

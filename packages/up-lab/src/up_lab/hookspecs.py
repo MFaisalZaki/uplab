@@ -47,12 +47,3 @@ def uplab_log_parsers() -> dict[str, Callable]:  # type: ignore[empty-body]
     """
     :return: log parsers ``(stdout: str) -> dict``, keyed by engine name.
     """
-
-
-@hookspec
-def uplab_plan_processors() -> dict[str, Callable]:  # type: ignore[empty-body]
-    """
-    :return: plan processors ``(RunPlans) -> Processed`` by name, run during
-        ``collect`` when listed under ``postprocess:``; see
-        :mod:`up_lab.postprocess`.
-    """

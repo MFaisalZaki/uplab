@@ -28,6 +28,7 @@ from unified_planning.exceptions import UPException
 from unified_planning.model import AbstractProblem
 from unified_planning.plans import Plan, SequentialPlan, TimeTriggeredPlan
 
+from up_lab_worker.files import write_json
 from up_lab_worker.mixins import PlanSetPlannerMixin
 from up_lab_worker.plans import canonical_plan, write_plan
 from up_lab_worker.problems import load_problem, problem_size
@@ -115,9 +116,7 @@ class Run:
 
     def checkpoint(self) -> None:
         """Writes `solve.json` atomically; `status` is `None` until the end."""
-        tmp = self.dir / "solve.json.tmp"
-        tmp.write_text(json.dumps(self.out, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, self.dir / "solve.json")
+        write_json(self.dir / "solve.json", self.out)
 
     def add_plan(self, plan: Plan | None) -> None:
         """Maps a plan back to the original problem and records it, unless seen."""

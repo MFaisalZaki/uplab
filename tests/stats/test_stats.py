@@ -13,11 +13,9 @@ from typer.testing import CliRunner
 from up_lab.analysis import analyze
 from up_lab.cli import app
 from up_lab.config import UPLabError
-from up_lab.plugins import hook
 from up_lab.records import collect
 from up_lab.store import load_query, query
 from up_lab_stats.analyses import lab_score, shapley
-from up_lab_stats.render import anytime_steps
 
 A = "local/route/p1"
 
@@ -49,8 +47,7 @@ def test_entry_point_is_discovered():
         "import sys; from up_lab.plugins import hook;"
         "assert 'up_lab_stats' not in sys.modules;"
         "assert 'pairwise-tests' in hook('uplab_analyses');"
-        "assert 'portfolio' in hook('uplab_queries');"
-        "assert 'anytime' in hook('uplab_renderers')"
+        "assert 'portfolio' in hook('uplab_queries')"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
 
@@ -273,34 +270,10 @@ def test_lab_scores(stats_exp: Path):
     assert sums.loc[("C", "TOTAL"), "memory_score"] == pytest.approx(3 * default)
 
 
-def test_anytime_steps(stats_exp: Path, tmp_path: Path):
+def test_anytime_quality_query(stats_exp: Path):
     df = table(stats_exp, "anytime-quality")
     assert len(df) == 12  # 11 covered runs, one of them with two plans
-    steps = anytime_steps(df)
-    # A: p1 (cost 2 = reference) at 0.5 s; p2 costs 7 at 1.0 s (4/7) and the
-    # reference 4 at 1.1 s; q1 at 5 s and q2 at 8 s.
-    assert records(steps[steps["variant"] == "A"][["time", "score"]]) == [
-        [0.5, 1.0],
-        [1.0, round(1 + 4 / 7, 9)],
-        [1.1, 2.0],
-        [5.0, 3.0],
-        [8.0, 4.0],
-    ]
-    # B: p2 (4/7) at 4 s, q1 (1) at 5 s, p1 (2/5) at 10 s, p3 (1) at 20 s
-    assert records(steps[steps["variant"] == "B"][["time", "score"]]) == [
-        [4.0, round(4 / 7, 9)],
-        [5.0, round(4 / 7 + 1, 9)],
-        [10.0, round(4 / 7 + 1 + 2 / 5, 9)],
-        [20.0, round(4 / 7 + 2 + 2 / 5, 9)],
-    ]
-    written = hook("uplab_renderers")["anytime"](df, tmp_path / "any", {})
-    assert [path.name for path in written] == ["any.pdf", "any.png"]
-    assert all(path.stat().st_size > 0 for path in written)
-    assert (
-        len(hook("uplab_renderers")["anytime"](df.iloc[:0], tmp_path / "no", {})) == 2
-    )
-    with pytest.raises(UPLabError):
-        anytime_steps(df.drop(columns="reference_cost"))
+    assert {"variant", "cpu_time", "cost", "reference_cost"} <= set(df.columns)
 
 
 def test_seeds_are_aggregated_per_task(tmp_path: Path):
@@ -365,8 +338,7 @@ def test_cli_analyze_and_report(stats_exp: Path, tmp_path: Path):
         "domain-scores.csv",
         "portfolio.csv",
         "lab-scores.tex",
-        "anytime.pdf",
-        "anytime.png",
+        "anytime.csv",
     }
     csv = pd.read_csv(exp / "reports" / "portfolio.csv")
     assert list(csv[csv["request"] == "sat"]["variant"]) == ["B", "A", "C"]

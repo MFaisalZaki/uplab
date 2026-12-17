@@ -52,8 +52,8 @@ class Experiment:
 
     def resolve(self, force: bool = False) -> Lock:
         """
-        Fetches the benchmark sources, builds the planner environments and
-        writes ``lock.json``.
+        Fetches the benchmark sources, builds the environments of the
+        planners and stages and writes ``lock.json``.
 
         :param force: rebuild environments whose inputs are unchanged.
         :return: the content of ``lock.json``.
@@ -68,6 +68,10 @@ class Experiment:
                 p.name: envs.build_env(p, self.exp_dir, force)
                 for p in self.config.planners
             },
+            "stages": {
+                s.name: envs.build_stage_env(s, self.exp_dir, force)
+                for s in self.config.stages
+            },
         }
         (self.exp_dir / "lock.json").write_text(json.dumps(lock, indent=2) + "\n")
         return lock
@@ -81,7 +85,10 @@ class Experiment:
         return build.build(self.exp_dir, self.config)
 
     def run(self) -> None:
-        """Executes the pending runs: a local process pool, or Slurm."""
+        """
+        Executes the stages, the runs first: in a local process pool, or as
+        Slurm job arrays driven by a controller job.
+        """
         if self.config.executor.kind == "slurm":
             from up_lab.executors.slurm import run_slurm
 
@@ -104,6 +111,20 @@ class Experiment:
             else:
                 counts["PENDING"] += 1
         return dict(counts)
+
+    def stage_status(self) -> dict[str, dict[str, int]]:
+        """
+        :return: per stage, the number of items that are ``done``,
+            ``failed``, ``ready``, ``waiting`` (for inputs) or ``skipped``
+            (an input failed).
+        """
+        from up_lab.stages import Tracker, counts, stages, survey
+
+        found = stages(self.exp_dir, self.config)
+        per_stage = counts(survey(self.exp_dir, found, Tracker()))
+        return {
+            name: {str(s): n for s, n in of.items()} for name, of in per_stage.items()
+        }
 
     def collect(self, jobs: int = 1) -> Any:
         """

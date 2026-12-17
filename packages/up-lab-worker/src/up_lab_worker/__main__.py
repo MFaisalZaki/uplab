@@ -2,18 +2,17 @@
 
 import contextlib
 import json
-import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
 from up_lab_worker.classify import classify
+from up_lab_worker.files import write_json
 from up_lab_worker.machine import machine_info
-from up_lab_worker.process import Measurement, run_limited
+from up_lab_worker.process import Measurement, run_measured
 from up_lab_worker.schema import (
     RESULT_SCHEMA,
-    Limits,
     Result,
     RunSpec,
     SolveOutput,
@@ -91,8 +90,7 @@ def empty_result(run: dict[str, Any]) -> Result:
 def _result(
     run: RunSpec, solve: SolveOutput, measured: Measurement, run_dir: Path
 ) -> Result:
-    limits = cast(Limits, run.get("limits") or {})
-    outcome = classify(solve, measured, limits, _tail(run_dir / "stderr.log"))
+    outcome = classify(solve, measured, _tail(run_dir / "stderr.log"))
     if outcome.limit_hit is not None:
         record = {
             "t": round(measured.wall_time, 6),
@@ -137,19 +135,16 @@ def _result(
 
 def drive(run_dir: Path) -> Result:
     """
-    Runs the solving process of a run under its limits.
+    Runs the solving process of a run and measures it. Limits are Slurm's
+    to enforce; the planner is only told its time limit.
 
     :param run_dir: the run directory, containing ``run.json``.
     :return: the content of ``result.json``.
     """
     run = cast(RunSpec, _load(run_dir / "run.json"))
     _clean(run_dir)
-    limits = cast(Limits, run.get("limits") or {})
-    measured = run_limited(
-        [sys.executable, "-m", "up_lab_worker.solve", str(run_dir)],
-        run_dir,
-        limits.get("time"),
-        limits.get("memory_mb"),
+    measured = run_measured(
+        [sys.executable, "-m", "up_lab_worker.solve", str(run_dir)], run_dir
     )
     solve = cast(SolveOutput, {**empty_solve_output(), **_load(run_dir / "solve.json")})
     return _result(run, solve, measured, run_dir)
@@ -173,9 +168,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as error:  # result.json is written whatever happens
         result = empty_result(_load(run_dir / "run.json"))
         result["error"] = f"{type(error).__name__}: {error}"
-    tmp = run_dir / "result.json.tmp"
-    tmp.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, run_dir / "result.json")
+    write_json(run_dir / "result.json", result)
     return 0
 
 

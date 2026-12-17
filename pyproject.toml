@@ -17,6 +17,7 @@ dev = [
     "xenon",
     "vulture",
     "pre-commit",
+    "deptry",
 ]
 
 [tool.uv]

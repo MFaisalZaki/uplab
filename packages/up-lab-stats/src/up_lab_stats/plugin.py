@@ -6,7 +6,7 @@ from pathlib import Path
 import pyoxigraph as ox
 
 from up_lab.hookspecs import hookimpl
-from up_lab_stats import analyses, render
+from up_lab_stats import analyses
 
 QUERIES = Path(__file__).parent / "queries"
 
@@ -33,11 +33,3 @@ def uplab_queries() -> dict[str, str]:
     :return: The queries of `up_lab_stats/queries`, by file stem.
     """
     return {path.stem: path.read_text() for path in sorted(QUERIES.glob("*.rq"))}
-
-
-@hookimpl
-def uplab_renderers() -> dict[str, Callable[..., list[Path]]]:
-    """
-    :return: The `anytime` renderer.
-    """
-    return {"anytime": render.render_anytime}

@@ -135,11 +135,57 @@ class AnalysisConfig(_Model):
     options: dict[str, Any] = {}
 
 
-class PostprocessConfig(_Model):
-    """A plan processor (plugin of ``uplab_plan_processors``) and its options."""
+BEHAVIOUR_SPACES = (
+    "behaviour-spaces @ git+https://github.com/MFaisalZaki/"
+    "BehaviourSpaces4DiversityPlanning.git@d26f90ad6ab61d3f16d0075a2e4e75544aced3b2"
+)
+BUILTIN_STAGES: dict[str, dict[str, Any]] = {
+    "behaviour-spaces": {
+        "function": "up_lab_worker.stage.behaviour_spaces:score",
+        "environment": [BEHAVIOUR_SPACES],
+        "python": "3.12",  # Behaviour Spaces supports Python 3.10 to 3.13
+    },
+}
+"""Stages up-lab provides: what a stage of that name defaults to."""
+PLAN, VALIDATE = "plan", "validate"
+
+
+class ValidationConfig(_Model):
+    """The built-in ``validate`` stage: its Slurm limits."""
+
+    limits: LimitsConfig = LimitsConfig(time=1800)
+
+
+class StageConfig(_Model):
+    """A stage: a Python function run on every run, or group of runs."""
 
     name: Name
+    function: str | None = Field(default=None, pattern=r"^[\w.]+:[\w.]+$")
+    """``module:function``; defaults to the built-in stage of this name."""
+    over: Literal["run", "group"] = "run"
+    """``group``: the runs of every variant on one task, request and seed."""
+    after: list[str] = [VALIDATE]
+    """Stages whose output it needs: ``plan``, ``validate`` or stages above it."""
+    environment: list[str] | None = None
+    """Requirements of the stage's own environment (up-lab's when empty)."""
+    python: str | None = None
+    limits: LimitsConfig = LimitsConfig(time=1800)
     options: dict[str, Any] = {}
+
+    @model_validator(mode="after")
+    def _builtin(self) -> "StageConfig":
+        builtin = BUILTIN_STAGES.get(self.name, {})
+        if self.function is None and not builtin:
+            raise ValueError(
+                f"stage {self.name!r} needs a function (module:function); "
+                f"built-in stages: {sorted(BUILTIN_STAGES)}"
+            )
+        if self.function is None:
+            self.function = builtin["function"]
+            if self.environment is None:
+                self.environment = list(builtin["environment"])
+            self.python = self.python or builtin["python"]
+        return self
 
 
 class ReportConfig(_Model):
@@ -166,14 +212,15 @@ class ExperimentConfig(_Model):
     seeds: list[int] = Field(default=[0], min_length=1)
     limits: LimitsConfig = LimitsConfig()
     executor: ExecutorConfig = ExecutorConfig()
-    postprocess: list[PostprocessConfig] = []
+    validation: ValidationConfig = ValidationConfig()
+    stages: list[StageConfig] = []
     analyses: list[AnalysisConfig] = []
     reports: list[ReportConfig] = []
 
     @model_validator(mode="after")
     def _check_names(self) -> "ExperimentConfig":
         sections = ("benchmarks", "planners", "variants", "requests", "reports")
-        for section in (*sections, "postprocess"):
+        for section in (*sections, "stages"):
             duplicates = _duplicates([item.name for item in getattr(self, section)])
             if duplicates:
                 raise ValueError(f"duplicate names in {section}: {duplicates}")
@@ -187,6 +234,28 @@ class ExperimentConfig(_Model):
                 f"variant {variant.name!r}: unknown planner {variant.planner!r}"
             )
         return self
+
+    @model_validator(mode="after")
+    def _check_stages(self) -> "ExperimentConfig":
+        known = {PLAN, VALIDATE}
+        for stage in self.stages:
+            if stage.name in (PLAN, VALIDATE):
+                raise ValueError(f"stage name {stage.name!r} is built in")
+            unknown = [name for name in stage.after if name not in known]
+            if unknown:
+                raise ValueError(
+                    f"stage {stage.name!r}: 'after' names {unknown}, which are "
+                    "neither plan, validate nor stages listed above it"
+                )
+            known.add(stage.name)
+        return self
+
+
+def _local(requirements: list[str], root: Path) -> list[str]:
+    # A requirement starting with ".", "/" or "~" is a local path.
+    return [
+        _absolute(r, root) if r.startswith((".", "/", "~")) else r for r in requirements
+    ]
 
 
 def is_url(source: str) -> bool:
@@ -220,11 +289,9 @@ def parse_config(data: Any, base: str | Path | None = None) -> ExperimentConfig:
         if benchmark.manifest is not None:
             benchmark.manifest = _absolute(benchmark.manifest, root)
     for planner in config.planners:
-        # A requirement starting with ".", "/" or "~" is a local path.
-        planner.source = [
-            _absolute(s, root) if s.startswith((".", "/", "~")) else s
-            for s in planner.source
-        ]
+        planner.source = _local(planner.source, root)
+    for stage in config.stages:
+        stage.environment = _local(stage.environment or [], root)
     return config
 
 

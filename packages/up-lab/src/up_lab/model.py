@@ -33,7 +33,7 @@ class BenchmarkLock(TypedDict):
 
 
 class PlannerLock(TypedDict):
-    """A planner's environment: its Python and what was installed in it."""
+    """A planner's or stage's environment: its Python and what is in it."""
 
     python: str
     source: list[str]
@@ -48,6 +48,7 @@ class Lock(TypedDict):
     schema: NotRequired[str]
     benchmarks: dict[str, BenchmarkLock]
     planners: dict[str, PlannerLock]
+    stages: NotRequired[dict[str, PlannerLock]]
 
 
 class IndexLine(TypedDict):

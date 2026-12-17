@@ -26,11 +26,14 @@ def test_local_executor_runs_pending_runs(
 
     run_local(exp_dir, config)
 
-    assert "5 runs executed, 1 without a result" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "plan                 5 done, 1 lost" in out  # ids[0] was done before
+    assert "validate             5 done, 1 skipped" in out  # nothing to validate
     assert (
         json.loads((runs / ids[0] / "result.json").read_text())["status"] == "TIMEOUT"
     )
-    assert (runs / ids[1] / "driver.log").read_text() == "no worker here\n"
+    assert (runs / ids[1] / "plan.log").read_text() == "no worker here\n"
+    assert all((runs / i / "validation.json").exists() for i in ids if i != ids[1])
     assert build.pending(exp_dir) == [ids[1]]
     experiment = Experiment(config, exp_dir)
     assert experiment.status() == {"TIMEOUT": 1, "PENDING": 1, "SOLVED": 4}

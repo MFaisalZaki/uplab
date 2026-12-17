@@ -38,6 +38,11 @@ def _open(path: Path, exp_dir: Path | None = None) -> Experiment:
 def _status(exp: Experiment) -> None:
     for state, count in sorted(exp.status().items()):
         typer.echo(f"{state:12} {count}")
+    if exp.config.stages or (exp.exp_dir / "lock.json").exists():
+        typer.echo("")
+        for name, of in exp.stage_status().items():
+            states = ", ".join(f"{n} {state}" for state, n in sorted(of.items()))
+            typer.echo(f"{name:20} {states}")
 
 
 @app.command()
@@ -46,13 +51,15 @@ def resolve(
     exp_dir: Path | None = DIR,
     force: bool = typer.Option(False, help="rebuild the planner environments"),
 ) -> None:
-    """Clone benchmark sources, build planner environments, write lock.json."""
+    """Clone benchmarks, build planner and stage environments, write lock.json."""
     exp = _open(experiment, exp_dir)
     lock = exp.resolve(force=force)
     for name, source in lock["benchmarks"].items():
         typer.echo(f"benchmark {name}: {source['path']} @ {source['commit']}")
     for name, env in lock["planners"].items():
         typer.echo(f"planner {name}: {env['python']}")
+    for name, env in lock.get("stages", {}).items():
+        typer.echo(f"stage {name}: {env['python']}")
     typer.echo(f"experiment directory: {exp.exp_dir}")
 
 
@@ -65,13 +72,13 @@ def build(experiment: Path = EXPERIMENT, exp_dir: Path | None = DIR) -> None:
 
 @app.command()
 def run(experiment: Path = EXPERIMENT, exp_dir: Path | None = DIR) -> None:
-    """Execute the pending runs through the configured executor."""
+    """Execute the stages (planning first) through the configured executor."""
     _open(experiment, exp_dir).run()
 
 
 @app.command()
 def status(experiment: Path = EXPERIMENT, exp_dir: Path | None = DIR) -> None:
-    """Print the number of runs per state."""
+    """Print the number of runs per state and the progress of every stage."""
     _status(_open(experiment, exp_dir))
 
 
@@ -81,7 +88,7 @@ def collect(
     exp_dir: Path | None = DIR,
     jobs: int = typer.Option(1, "--jobs", "-j", help="validation processes"),
 ) -> None:
-    """Validate plans, write the records and load the store."""
+    """Write the records of the done runs, with stage values, and load the store."""
     _open(experiment, exp_dir).collect(jobs=jobs)
 
 

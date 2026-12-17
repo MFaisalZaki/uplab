@@ -65,6 +65,15 @@ def make_exp(tmp_path: Path, bench: Path) -> Callable[..., Any]:
                 }
                 for p in config.planners
             },
+            "stages": {
+                s.name: {
+                    "python": sys.executable,
+                    "source": [],
+                    "freeze_sha256": "",
+                    "packages": {},
+                }
+                for s in config.stages
+            },
         }
         (exp_dir / "lock.json").write_text(json.dumps(lock))
         return exp_dir, config

@@ -1,12 +1,10 @@
-"""Built-in renderers: CSV, LaTeX and the figures of :mod:`up_lab.builtin.figures`."""
+"""Built-in renderers: CSV and LaTeX tables."""
 
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
-
-from up_lab.builtin.figures import DRAW, figure, save_figure
 
 Renderer = Callable[[pd.DataFrame, Path, dict[str, Any]], list[Path]]
 
@@ -44,25 +42,9 @@ def render_latex(df: pd.DataFrame, stem: Path, options: dict[str, Any]) -> list[
     return [path]
 
 
-def figure_renderer(kind: str) -> Renderer:
-    """
-    :param kind: a key of :data:`~up_lab.builtin.figures.DRAW`.
-    :return: a renderer saving that figure of the table as PDF and PNG.
-    """
-
-    def render(df: pd.DataFrame, stem: Path, options: dict[str, Any]) -> list[Path]:
-        return save_figure(figure(kind, df, options), stem)
-
-    render.__doc__ = f"Saves the `{kind}` figure of the table as PDF and PNG."
-    return render
-
-
 def renderers() -> dict[str, Renderer]:
     """
     :return: every built-in renderer by name.
     """
-    return {
-        "csv": render_csv,
-        "latex": render_latex,
-        **{kind: figure_renderer(kind) for kind in DRAW},
-    }
+    # to_latex renders through pandas' Styler, which needs jinja2
+    return {"csv": render_csv, "latex": render_latex}
