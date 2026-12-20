@@ -3,7 +3,7 @@
 #
 #   ./setup.sh                 create .venv and install up-lab
 #   ./setup.sh --example       ... then run the example experiment
-#   ./setup.sh --python python3.12 --venv /path/to/venv
+#   ./setup.sh --python python3.13 --venv /path/to/venv
 #
 # Uses uv when it is installed, the standard venv and pip otherwise.
 set -euo pipefail
@@ -23,12 +23,12 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-supported() {  # Python >= 3.12
-    "$1" -c 'import sys; sys.exit(sys.version_info < (3, 12))' 2>/dev/null
+supported() {  # Python >= 3.13
+    "$1" -c 'import sys; sys.exit(sys.version_info < (3, 13))' 2>/dev/null
 }
 
 if [ -z "$python" ]; then
-    for candidate in python3.14 python3.13 python3.12 python3 python; do
+    for candidate in python3.14 python3.13 python3 python; do
         if command -v "$candidate" >/dev/null && supported "$candidate"; then
             python="$candidate"
             break
@@ -36,7 +36,7 @@ if [ -z "$python" ]; then
     done
 fi
 if [ -z "$python" ] || ! supported "$python"; then
-    echo "up-lab needs Python 3.12 or newer; give one with --python <interpreter>" >&2
+    echo "up-lab needs Python 3.13 or newer; give one with --python <interpreter>" >&2
     exit 1
 fi
 command -v git >/dev/null || echo "warning: git not found; benchmark sources given as git URLs will fail" >&2

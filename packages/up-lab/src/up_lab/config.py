@@ -22,14 +22,14 @@ class UPLabError(UPException):
 
 Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.+-]*$")]
 
-MIN_PYTHON = (3, 12)
+MIN_PYTHON = (3, 13)
 """The oldest Python up-lab and its worker run on."""
 
 
 def _supported_python(value: str | None) -> str | None:
     """A planner's or stage's ``python``: a version such as ``3.13`` (or a
-    ``uv`` request such as ``>=3.13``); plain versions below 3.12 are refused,
-    because the worker installed into the environment needs 3.12."""
+    ``uv`` request such as ``>=3.13``); plain versions below 3.13 are refused,
+    because the worker installed into the environment needs 3.13."""
     major, _, rest = (value or "").partition(".")
     minor = rest.partition(".")[0]
     if major.isdigit() and minor.isdigit() and (int(major), int(minor)) < MIN_PYTHON:
@@ -39,7 +39,7 @@ def _supported_python(value: str | None) -> str | None:
 
 
 Python = Annotated[str | None, AfterValidator(_supported_python)]
-"""An environment's interpreter; ``None`` lets up-lab pick 3.12 or newer."""
+"""An environment's interpreter; ``None`` lets up-lab pick 3.13 or newer."""
 
 
 class _Model(BaseModel):
@@ -163,7 +163,7 @@ BUILTIN_STAGES: dict[str, dict[str, Any]] = {
     "behaviour-spaces": {
         "function": "up_lab_worker.stage.behaviour_spaces:score",
         "environment": [BEHAVIOUR_SPACES],
-        "python": "3.12",  # Behaviour Spaces supports Python 3.10 to 3.13
+        "python": "3.13",  # Behaviour Spaces supports Python 3.10 to 3.13
     },
 }
 """Stages up-lab provides: what a stage of that name defaults to."""

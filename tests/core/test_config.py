@@ -120,7 +120,7 @@ def test_builtin_stage_defaults(tmp_path: Path, bench: Path) -> None:
         builtin.environment
         and "BehaviourSpaces4DiversityPlanning" in builtin.environment[0]
     )
-    assert builtin.python == "3.12" and builtin.after == ["validate"]
+    assert builtin.python == "3.13" and builtin.after == ["validate"]
     assert builtin.over == "run" and builtin.limits.time == 1800
     # local requirements are made absolute, as for planners
     assert mine.environment == [str(tmp_path / "stage-pkg")] and mine.python is None

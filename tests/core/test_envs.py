@@ -94,16 +94,16 @@ def test_build_env_commands_and_reuse(tmp_path: Path, monkeypatch: Any) -> None:
     assert envs.build_env(changed, tmp_path)["source"] == ["up-pyperplan"]
     # no python asked for: any supported one, never uv's first find
     assert len(calls) == 9
-    assert calls[6] == ("venv", "--python", ">=3.12", str(tmp_path / "envs" / "pp"))
+    assert calls[6] == ("venv", "--python", ">=3.13", str(tmp_path / "envs" / "pp"))
 
 
-@pytest.mark.parametrize("python", ["3.10", "3.11", "2.7"])
+@pytest.mark.parametrize("python", ["3.10", "3.11", "3.12", "2.7"])
 def test_too_old_python_is_refused(python: str) -> None:
     with pytest.raises(ValidationError, match=f"python {python} is too old"):
         PlannerConfig(name="pp", source=["up-pyperplan"], python=python)
 
 
-@pytest.mark.parametrize("python", ["3.12", "3.13.1", "3.14", ">=3.13", None])
+@pytest.mark.parametrize("python", ["3.13", "3.13.1", "3.14", ">=3.13", None])
 def test_supported_python_is_kept(python: str | None) -> None:
     assert PlannerConfig(name="pp", source=["x"], python=python).python == python
 

@@ -68,7 +68,7 @@ def _install(
 
     :param name: the planner or stage, for error messages.
     :param wanted: the interpreter version, or ``None`` for any supported one
-        (3.12 or newer: ``uv`` would otherwise take the first Python it finds,
+        (3.13 or newer: ``uv`` would otherwise take the first Python it finds,
         which may be too old for the worker).
     :param env_dir: where the environment goes.
     :param requirements: what to install.

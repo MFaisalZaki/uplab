@@ -19,7 +19,7 @@ The schemas and module contracts are in
 `./setup.sh` does the installation below in one step (`--example` also runs
 the example experiment, `--help` lists the options).
 
-Requirements: Python >= 3.12 and `git`. [`uv`](https://docs.astral.sh/uv/)
+Requirements: Python >= 3.13 and `git`. [`uv`](https://docs.astral.sh/uv/)
 is optional.
 
 ```sh
@@ -149,7 +149,7 @@ A planner is anything `uv pip install` accepts that registers a UP engine:
 planners:
   - name: mine
     source: [./path/to/up-mine]     # PyPI spec, git URL, or local path
-    python: "3.13"                  # optional: 3.12 or newer (default: any of those)
+    python: "3.13"                  # optional: 3.13 or newer (default: any of those)
 variants:
   - name: mine-k
     planner: mine

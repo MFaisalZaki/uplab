@@ -1,7 +1,7 @@
 [project]
 name = "up-lab-workspace"
 version = "0"
-requires-python = ">=3.12"
+requires-python = ">=3.13"
 dependencies = ["up-lab[notebook,serve]", "up-lab-worker", "up-lab-stats"]
 
 [dependency-groups]
@@ -43,7 +43,7 @@ source = ["packages"]
 fail_under = 80
 
 [tool.ruff]
-target-version = "py312"
+target-version = "py313"
 line-length = 88
 src = ["packages/*/src", "tests"]
 
@@ -68,7 +68,7 @@ max-complexity = 7
 "packages/up-lab/src/up_lab/cli.py" = ["B008"]  # typer declares options as defaults
 
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.13"
 mypy_path = ["packages/up-lab/src", "packages/up-lab-worker/src", "packages/up-lab-stats/src"]
 packages = ["up_lab", "up_lab_worker", "up_lab_stats"]
 ignore_missing_imports = true
@@ -77,7 +77,7 @@ check_untyped_defs = true
 
 [tool.basedpyright]
 include = ["packages"]
-pythonVersion = "3.12"
+pythonVersion = "3.13"
 typeCheckingMode = "standard"
 reportMissingTypeStubs = false
 

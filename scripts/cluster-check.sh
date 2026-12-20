@@ -247,7 +247,7 @@ if [[ -x "$UPLAB" ]]; then
   step "up-lab is installed in $REPO/.venv"
   if confirm "Reinstall it (picks up a new checkout)?"; then "$REPO/setup.sh"; fi
 else
-  say "up-lab is not installed yet. setup.sh creates $REPO/.venv (needs Python 3.12+"
+  say "up-lab is not installed yet. setup.sh creates $REPO/.venv (needs Python 3.13+"
   say "and internet access from this node)."
   confirm "Run setup.sh now?" || { warn "run $REPO/setup.sh yourself, then this script again"; exit 1; }
   "$REPO/setup.sh"
