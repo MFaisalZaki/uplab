@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from up_lab import envs
 from up_lab.config import PlannerConfig
@@ -62,12 +63,12 @@ def test_build_env_commands_and_reuse(tmp_path: Path, monkeypatch: Any) -> None:
     monkeypatch.setattr(envs, "_uv", fake_uv)
     monkeypatch.setattr(envs, "worker_requirement", lambda: ["up-lab-worker==0.1.0"])
     planner = PlannerConfig(
-        name="pp", source=["up-pyperplan", "/src/pkg"], python="3.11"
+        name="pp", source=["up-pyperplan", "/src/pkg"], python="3.13"
     )
     entry = envs.build_env(planner, tmp_path)
     python = str(tmp_path / "envs" / "pp" / "bin" / "python")
     assert calls == [
-        ("venv", "--python", "3.11", str(tmp_path / "envs" / "pp")),
+        ("venv", "--python", "3.13", str(tmp_path / "envs" / "pp")),
         (
             "pip",
             "install",
@@ -91,7 +92,20 @@ def test_build_env_commands_and_reuse(tmp_path: Path, monkeypatch: Any) -> None:
     assert len(calls) == 6
     changed = PlannerConfig(name="pp", source=["up-pyperplan"])
     assert envs.build_env(changed, tmp_path)["source"] == ["up-pyperplan"]
-    assert len(calls) == 9 and calls[6] == ("venv", str(tmp_path / "envs" / "pp"))
+    # no python asked for: any supported one, never uv's first find
+    assert len(calls) == 9
+    assert calls[6] == ("venv", "--python", ">=3.12", str(tmp_path / "envs" / "pp"))
+
+
+@pytest.mark.parametrize("python", ["3.10", "3.11", "2.7"])
+def test_too_old_python_is_refused(python: str) -> None:
+    with pytest.raises(ValidationError, match=f"python {python} is too old"):
+        PlannerConfig(name="pp", source=["up-pyperplan"], python=python)
+
+
+@pytest.mark.parametrize("python", ["3.12", "3.13.1", "3.14", ">=3.13", None])
+def test_supported_python_is_kept(python: str | None) -> None:
+    assert PlannerConfig(name="pp", source=["x"], python=python).python == python
 
 
 @pytest.mark.skipif(

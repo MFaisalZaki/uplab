@@ -5,6 +5,7 @@ from typing import Annotated, Any, Literal
 
 import yaml
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -20,6 +21,25 @@ class UPLabError(UPException):
 
 
 Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.+-]*$")]
+
+MIN_PYTHON = (3, 12)
+"""The oldest Python up-lab and its worker run on."""
+
+
+def _supported_python(value: str | None) -> str | None:
+    """A planner's or stage's ``python``: a version such as ``3.13`` (or a
+    ``uv`` request such as ``>=3.13``); plain versions below 3.12 are refused,
+    because the worker installed into the environment needs 3.12."""
+    major, _, rest = (value or "").partition(".")
+    minor = rest.partition(".")[0]
+    if major.isdigit() and minor.isdigit() and (int(major), int(minor)) < MIN_PYTHON:
+        minimum = ".".join(map(str, MIN_PYTHON))
+        raise ValueError(f"python {value} is too old: up-lab needs {minimum}+")
+    return value
+
+
+Python = Annotated[str | None, AfterValidator(_supported_python)]
+"""An environment's interpreter; ``None`` lets up-lab pick 3.12 or newer."""
 
 
 class _Model(BaseModel):
@@ -47,7 +67,7 @@ class PlannerConfig(_Model):
 
     name: Name
     source: list[str] = Field(min_length=1)
-    python: str | None = None
+    python: Python = None
 
     @field_validator("source", mode="before")
     @classmethod
@@ -168,7 +188,7 @@ class StageConfig(_Model):
     """Stages whose output it needs: ``plan``, ``validate`` or stages above it."""
     environment: list[str] | None = None
     """Requirements of the stage's own environment (up-lab's when empty)."""
-    python: str | None = None
+    python: Python = None
     limits: LimitsConfig = LimitsConfig(time=1800)
     options: dict[str, Any] = {}
 

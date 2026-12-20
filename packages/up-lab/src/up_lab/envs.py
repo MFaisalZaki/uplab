@@ -14,11 +14,14 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
-from up_lab.config import PlannerConfig, StageConfig, UPLabError
+from up_lab.config import MIN_PYTHON, PlannerConfig, StageConfig, UPLabError
 from up_lab.model import PlannerLock
 
 WORKER = "up-lab-worker"
 STAMP = "uplab-env.json"
+
+DEFAULT_PYTHON = ">=" + ".".join(map(str, MIN_PYTHON))
+"""What ``uv`` is asked for when a planner or stage names no Python."""
 
 
 def worker_requirement() -> list[str]:
@@ -64,15 +67,16 @@ def _install(
     Creates the environment and installs the requirements into it.
 
     :param name: the planner or stage, for error messages.
-    :param wanted: the interpreter version, or ``None`` for the default.
+    :param wanted: the interpreter version, or ``None`` for any supported one
+        (3.12 or newer: ``uv`` would otherwise take the first Python it finds,
+        which may be too old for the worker).
     :param env_dir: where the environment goes.
     :param requirements: what to install.
     :return: the output of `pip freeze` in the new environment.
     """
     python = str(env_dir / "bin" / "python")
     if shutil.which("uv"):
-        version = ["--python", wanted] if wanted else []
-        _uv("venv", *version, str(env_dir))
+        _uv("venv", "--python", wanted or DEFAULT_PYTHON, str(env_dir))
         _uv("pip", "install", "--python", python, *requirements)
         return _uv("pip", "freeze", "--python", python)
     base = sys.executable

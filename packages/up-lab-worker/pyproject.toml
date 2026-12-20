@@ -8,6 +8,12 @@ version = "0.1.0"
 description = "In-environment runner and plan-set planner mixin for up-lab."
 license = "MIT"
 requires-python = ">=3.12"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
 dependencies = ["unified-planning>=1.2"]
 
 [tool.hatch.build.targets.wheel]

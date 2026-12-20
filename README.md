@@ -149,7 +149,7 @@ A planner is anything `uv pip install` accepts that registers a UP engine:
 planners:
   - name: mine
     source: [./path/to/up-mine]     # PyPI spec, git URL, or local path
-    python: "3.13"                  # optional
+    python: "3.13"                  # optional: 3.12 or newer (default: any of those)
 variants:
   - name: mine-k
     planner: mine
