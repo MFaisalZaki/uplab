@@ -408,9 +408,74 @@ covered runs. All analyses build on the built-in `reference-cost` and
 
 The query `anytime-quality` returns every valid plan with the CPU time at
 which it was found, its cost and the reference cost: the data of an anytime
-quality curve. up-lab draws no figures; plot the exported tables with the
+quality curve. Its curve is not drawn; plot the exported tables with the
 tool of your choice. The terms the analyses add to the vocabulary are in
 `up_lab_stats/vocab.ttl`.
+
+### Comparing plan sets
+
+For `mode: planset` requests, scored by the `behaviour-spaces` stage:
+
+```sh
+uplab-plansets <exp-dir>        # --out <dir>, --stage <name>, --grace <s>, --labels <file>, --config <file>, --no-figures,
+                                # --versus <score> <variant> <variant>
+```
+
+`--versus b_coverage mine other` (repeatable) compares two variants on a score,
+instance by instance, with 0 for one that did not solve the instance.
+`versus-<score>-{grid,row,column}.pdf` draw the instances with a symbol per
+domain, above the diagonal where the first variant is better. The score 0 is a
+band in which symbols are stacked, and symbols on the same spot are moved apart,
+never across the diagonal; a domain has one symbol where several would overlap.
+`versus-common-*` and `domain-wins-common.*` are the same for the instances both
+solved. `totals.csv` and
+`totals.tex` have both scores summed over the instances both solved.
+`violin-<score>-{grid,row,column}.pdf` show the distribution of the scores on the
+instances both solved, with the quartiles and the median.
+
+`significance.*` tests the scores on the same instances: paired t-test and Wilcoxon signed-rank test, over the instances and, since those of a domain
+resemble each other, over one mean gain per domain, with a bootstrap interval.
+`significance-solved.*` tests who solves more: exact McNemar test, and Wilcoxon
+over the domains. The p-values are Holm-adjusted over the table.
+`runtime.*` compares the wall times on the same instances, as the geometric mean
+of the ratio, with the tests on its logarithm, and `runtime-*` draw them: below
+the diagonal the first is faster. They are wall times since the CPU time misses
+processes that a planner stopped without waiting for them; `survival-wall-*` are
+the survival plots with it. `gain-<score>.pdf` and `gains.csv` have the mean gain
+of every domain. `domain-wins.csv` and `domain-wins.tex` list
+the domains.
+
+`results.*` and `outcomes-*` count how the runs ended, `errors.*` the kinds of
+errors: the last line of the message, or what `--config` calls it. That YAML file
+also has more comparisons, each written to its own directory of the output:
+
+```yaml
+comparisons:
+  against-old: [[b_coverage, mine, old]]
+errors:
+  axioms: does not support axioms     # what it is called: pattern of the message
+```
+
+`--labels` names a YAML file from variants and requests to what the figures and
+`results.tex` call them, in LaTeX (`mine: $M_{\texttt{fast}}$`, or
+`b_coverage:mine: ...` for what it is called when compared on that score). The figures
+need no LaTeX: matplotlib sets the labels, which may use what its mathtext knows
+and `\texttt`.
+
+It reads the runs' files, not the store, so it needs no `uplab collect` and
+works on a copy of an experiment directory. A variant solves an instance (task
+and seed) when it returned at least k distinct valid plans, in a run that ended
+at most `--grace` seconds (5) after the time limit. It writes to
+`<exp-dir>/analysis/plansets/`:
+
+| File | Contents |
+|---|---|
+| `results.csv`, `results.tex` | How the runs ended, per request and variant: solved, fewer than k plans, error or unsupported, time-out, memory-out |
+| `coverage.csv` | Per request and variant: instances solved, the mean of the domains' fractions, the same count on the instances no variant refused (`ERROR`, `UNSUPPORTED`), runs that were too late, runs per status |
+| `domain-coverage.csv` | Instances solved per request, domain and variant |
+| `diversity.csv` | Mean scores and CPU time over the instances every variant solved |
+| `pairwise.csv` | Every pair of variants: sign test on the instances solved; Wilcoxon signed-rank tests on each score and the CPU time over the instances both solved; wins, ties, p-values and their Holm adjustment over the whole table |
+| `solved.pdf`, `survival-{grid,row,column}.pdf`, `diversity.pdf` | The figures, the survival plot in three arrangements of its panels. Black and white: variants differ in marker, line pattern and hatching. They need `up-lab-stats[figures]`, which `setup.sh` installs |
 
 ## Development
 

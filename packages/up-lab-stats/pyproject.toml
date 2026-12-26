@@ -13,7 +13,13 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
 ]
-dependencies = ["up-lab", "scipy", "pandas", "pyoxigraph>=0.5"]
+dependencies = ["up-lab", "scipy", "pandas", "numpy", "pyyaml", "pyoxigraph>=0.5"]
+
+[project.optional-dependencies]
+figures = ["matplotlib>=3.10"]
+
+[project.scripts]
+uplab-plansets = "up_lab_stats.plansets:main"
 
 [project.entry-points.up_lab]
 stats = "up_lab_stats.plugin"

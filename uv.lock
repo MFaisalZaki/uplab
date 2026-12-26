@@ -964,7 +964,7 @@ name = "librt"
 version = "0.17.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "mypy-extensions" },
+    { name = "mypy-extensions", marker = "python_full_version < '3.15' or platform_python_implementation != 'PyPy'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/ed/82/9b31a8cd0fe33fde43132f43d2dab766976afc0d3d0763ea6082c4385b22/librt-0.17.0.tar.gz", hash = "sha256:fd18d1f708f78577556a7d76505048b9e3ad6ff61b8d9c91616a5a3f1e6c770b", size = 240190 }
 wheels = [
@@ -2640,19 +2640,30 @@ name = "up-lab-stats"
 version = "0.1.0"
 source = { editable = "packages/up-lab-stats" }
 dependencies = [
+    { name = "numpy" },
     { name = "pandas" },
     { name = "pyoxigraph" },
+    { name = "pyyaml" },
     { name = "scipy" },
     { name = "up-lab" },
 ]
 
+[package.optional-dependencies]
+figures = [
+    { name = "matplotlib" },
+]
+
 [package.metadata]
 requires-dist = [
+    { name = "matplotlib", marker = "extra == 'figures'", specifier = ">=3.10" },
+    { name = "numpy" },
     { name = "pandas" },
     { name = "pyoxigraph", specifier = ">=0.5" },
+    { name = "pyyaml" },
     { name = "scipy" },
     { name = "up-lab", editable = "packages/up-lab" },
 ]
+provides-extras = ["figures"]
 
 [[package]]
 name = "up-lab-worker"

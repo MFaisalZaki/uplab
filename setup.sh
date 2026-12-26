@@ -41,7 +41,7 @@ if [ -z "$python" ] || ! supported "$python"; then
 fi
 command -v git >/dev/null || echo "warning: git not found; benchmark sources given as git URLs will fail" >&2
 
-packages=(-e "$here/packages/up-lab-worker" -e "$here/packages/up-lab[notebook,serve]" -e "$here/packages/up-lab-stats")
+packages=(-e "$here/packages/up-lab-worker" -e "$here/packages/up-lab[notebook,serve]" -e "$here/packages/up-lab-stats[figures]")
 
 echo "Python:      $("$python" --version 2>&1) ($(command -v "$python"))"
 echo "Environment: $venv"
