@@ -31,12 +31,15 @@ _PROPERTIES = """SELECT DISTINCT ?s ?p ?value WHERE {
 
 # Metrics of runs (engine, log parser, plan processors) and of plans (plan
 # processors); ?plan is unbound for those of a run.
+# The details of a metric are joined inside each branch: joined after the UNION,
+# they take time quadratic in the number of metrics.
 _METRICS = """SELECT DISTINCT ?run ?plan ?source ?metric ?value WHERE {
-  { ?r a uplab:Run ; uplab:name ?run ; uplab:metric ?m }
+  { ?r a uplab:Run ; uplab:name ?run ; uplab:metric ?m .
+    ?m uplab:name ?metric ; uplab:metricSource ?source ; uplab:value ?value }
   UNION
   { ?p a uplab:Plan ; uplab:index ?plan ; uplab:metric ?m ;
-       prov:wasGeneratedBy/uplab:name ?run }
-  ?m uplab:name ?metric ; uplab:metricSource ?source ; uplab:value ?value }
+       prov:wasGeneratedBy/uplab:name ?run .
+    ?m uplab:name ?metric ; uplab:metricSource ?source ; uplab:value ?value } }
   ORDER BY ?run ?plan ?source ?metric"""
 
 _RUN_KEYS = ["run", "benchmark", "domain", "problem", "task", "variant", "request"]
