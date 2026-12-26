@@ -21,6 +21,14 @@ FAILED: tuple[RunStatus, ...] = ("ERROR", "MEMOUT", "UNSUPPORTED")
 """Statuses that carry an error message."""
 
 
+class Oversubscription(TypedDict):
+    """The utilities of a task whose goals are soft: goal number ``i``, from 0
+    in the order of the problem file, is worth ``first + i * step``."""
+
+    first: int
+    step: int
+
+
 class Task(TypedDict):
     """The ``task`` of a ``run.json``: files to parse, or a Python factory."""
 
@@ -39,6 +47,7 @@ class Task(TypedDict):
     reference_cost: NotRequired[float | None]
     tags: NotRequired[list[str]]
     attributes: NotRequired[dict[str, Any]]
+    oversubscription: NotRequired[Oversubscription]
 
 
 class Step(TypedDict):

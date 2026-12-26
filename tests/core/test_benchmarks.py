@@ -89,6 +89,15 @@ def test_attributes(bench: Path, tmp_path: Path) -> None:
     assert task["attributes"] == {"kinds": ["ball"], "n": 3}
 
 
+def test_oversubscription(bench: Path, tmp_path: Path) -> None:
+    task = tasks_of(bench, tmp_path, include=["gripper/p1"])[0]
+    assert "oversubscription" not in task
+    soft = tasks_of(
+        bench, tmp_path, include=["gripper/p1"], oversubscription={"first": 2}
+    )[0]
+    assert soft == {**task, "oversubscription": {"first": 2, "step": 0}}
+
+
 def test_selection(bench: Path, tmp_path: Path) -> None:
     def ids(**o):
         return [t["id"] for t in tasks_of(bench, tmp_path, **o)]

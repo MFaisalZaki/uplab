@@ -90,6 +90,7 @@ benchmarks:
     exclude: []
     max_per_domain: null
     attributes: {}                  # {<fnmatch on "<domain>/<problem>">: {<name>: <value>}}, see "Task attributes"
+    oversubscription: null          # {first: 1, step: 0}: the goals become optional, see "Oversubscription tasks"
 planners:
   - name: pyperplan                 # unique
     source: [up-pyperplan]          # pip requirement(s): PyPI spec, git URL, or local path
@@ -158,6 +159,16 @@ variants:
     engine: "up_mine.engine:MyEngine"
     params: {resource_kinds: "${task.resource_kinds}"}
 ```
+
+### Oversubscription tasks
+
+With `oversubscription: {first: F, step: S}` on a benchmark, no plan of its
+tasks has to reach the goals. Goal number `i`, counted from 0 in the order of
+the problem file, is instead worth `F + i * S` to a plan that ends with it.
+Every step that loads the task (planner, `validate`, stages) gets the same
+problem: no goals, and Unified Planning's `Oversubscription` metric as the only
+one, so action costs are dropped and `validate` reports a plan's length as its
+cost. `run.json` has the option as `task.oversubscription`.
 
 ### Benchmark manifest (`uplab-benchmark.yaml`)
 

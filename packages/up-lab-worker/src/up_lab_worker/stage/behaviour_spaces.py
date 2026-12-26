@@ -16,12 +16,14 @@ The addinfo is what Behaviour Spaces takes, written in YAML:
   those types (or, untyped, unary predicates true initially), a list of
   object names, ``{file: name}`` with declarations next to the domain file,
   or declaration strings ``(:resource name min max delta)``;
-* ``functions`` (``fn``): ``{file: name}`` or declaration strings;
-* ``utility-goals`` (``uv``): ``{"pred(a, b)": value}``, parsed against the task.
+* ``functions`` (``fn``): ``{fluents: {fuel: [min, max, delta]}}`` for that
+  fluent of every object, ``{file: name}`` or declaration strings;
+* ``utility-goals`` (``uv``): ``{"pred(a, b)": value}``, parsed against the
+  task; without it, the utilities of an oversubscription task.
 
 A dimension with an input that has no value for the run's task (``null``
-after substitution, or no objects of the given kinds) is left out for that
-run; ``dimensions`` among the results says which were used.
+after substitution, or no objects or fluents of the given kinds) is left out for
+that run; ``dimensions`` among the results says which were used.
 
 Run values: ``b_coverage``, ``b_maxsum``, ``b_maxmin``, ``b_novelty``,
 ``dimensions``, ``dropped``. Plan values: ``behaviour`` and one value per
@@ -92,6 +94,35 @@ def _resources(value: Any, problem: Any, task: dict[str, Any]) -> list[str]:
     return [n if n.startswith("(:") else f"(:resource {n} 0 1 1)" for n in names]
 
 
+def functions_of_fluents(problem: Any, fluents: dict[str, list[int]]) -> list[str]:
+    """
+    :return: a declaration ``(:function name min max delta)`` per grounding of
+        the given numeric fluents, named as Behaviour Spaces names them:
+        ``energy_rover0`` for ``(energy rover0)``.
+    """
+    from unified_planning.model.fluent import get_all_fluent_exp
+
+    return [
+        f"(:function {'_'.join([name, *map(str, grounding.args)])} {bins})"
+        for name, (low, high, width) in fluents.items()
+        for bins in [f"{low} {high} {width}"]
+        if problem.has_fluent(name)
+        for grounding in get_all_fluent_exp(problem, problem.fluent(name))
+    ]
+
+
+def _functions(value: Any, problem: Any, task: dict[str, Any]) -> list[str]:
+    if isinstance(value, dict) and "fluents" in value:
+        return functions_of_fluents(problem, value["fluents"])
+    return _lines(value, task)
+
+
+def _task_utilities(problem: Any) -> dict[Any, Any]:
+    """The utilities of an oversubscription task, by goal."""
+    metrics = [m for m in problem.quality_metrics if m.is_oversubscription()]
+    return dict(metrics[0].goals) if metrics else {}
+
+
 def _utilities(value: dict[str, Any], problem: Any) -> dict[Any, Any]:
     goals = {}
     for text, utility in value.items():
@@ -107,7 +138,7 @@ def _utilities(value: dict[str, Any], problem: Any) -> dict[Any, Any]:
 _CONVERTERS: dict[tuple[str, str], Callable[[Any, Any, Any], Any]] = {
     ("rc", "resources"): _resources,
     ("ru", "resources"): _resources,
-    ("fn", "functions"): lambda value, _problem, task: _lines(value, task),
+    ("fn", "functions"): _functions,
     ("uv", "utility-goals"): lambda value, problem, _task: _utilities(value, problem),
 }
 """Per dimension key and addinfo field: from its YAML value to what Behaviour
@@ -120,8 +151,8 @@ def _convert(key: str, addinfo: dict[str, Any], problem: Any, task: Any) -> Any:
     for (dimension, field), convert in _CONVERTERS.items():
         if dimension == key and field in addinfo:
             addinfo[field] = convert(addinfo[field], problem, task)
-    if key in ("rc", "ru") and addinfo.get("resources") == []:
-        return None  # no object of the kinds named
+    if [] in (addinfo.get("resources"), addinfo.get("functions")):
+        return None  # no object or fluent of those named
     return addinfo
 
 
@@ -133,14 +164,24 @@ def dimensions(run: StageRun) -> tuple[list[tuple[str, Any]], list[str]]:
     used, dropped = [], []
     for entry in run.options.get("dimensions", []):
         key, addinfo = (entry, None) if isinstance(entry, str) else entry
-        if addinfo is not None:
-            if not _missing(addinfo):
-                addinfo = _convert(key, addinfo, run.problem, run.run["task"])
-            if addinfo is None or _missing(addinfo):
-                dropped.append(key)
-                continue
-        used.append((key, addinfo))
+        has_input, addinfo = _input(key, addinfo, run)
+        if has_input:
+            used.append((key, addinfo))
+        else:
+            dropped.append(key)
     return used, dropped
+
+
+def _input(key: str, addinfo: Any, run: StageRun) -> tuple[bool, Any]:
+    """Whether a dimension can be used for the run, and its addinfo."""
+    if key == "uv" and addinfo is None:
+        utilities = _task_utilities(run.problem)
+        return bool(utilities), {"utility-goals": utilities}
+    if addinfo is None:
+        return True, None
+    if not _missing(addinfo):
+        addinfo = _convert(key, addinfo, run.problem, run.run["task"])
+    return addinfo is not None and not _missing(addinfo), addinfo
 
 
 def score(run: StageRun) -> StageResult:

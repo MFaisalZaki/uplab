@@ -1,11 +1,20 @@
 """The stage API: placeholders, and the inputs of the Behaviour Spaces stage."""
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from unified_planning.shortcuts import BoolType, Fluent, Object, Problem, UserType
+from unified_planning.shortcuts import (
+    BoolType,
+    Fluent,
+    Object,
+    Problem,
+    RealType,
+    UserType,
+)
 
 from up_lab_worker.placeholders import run_values, substitute
+from up_lab_worker.problems import soften_goals
 from up_lab_worker.stage import StageRun, group_id
 from up_lab_worker.stage.behaviour_spaces import dimensions, objects_of_kinds
 
@@ -110,3 +119,36 @@ def test_dimensions_get_their_inputs_or_are_dropped(tmp_path: Path) -> None:
     assert found["fn"]["functions"] == ["(:function fuel 0 100 10)"]
     ((goal, value),) = found["uv"]["utility-goals"].items()
     assert str(goal) == "depot(a)" and value == 5
+
+
+def test_functions_of_fluents_are_those_of_every_object(tmp_path: Path) -> None:
+    run = _run({"dimensions": [["fn", {"functions": "${task.functions}"}]]}, tmp_path)
+    assert dimensions(run) == ([], ["fn"])  # the task has no such attribute
+    fuel = Fluent("fuel-left", RealType(), t=run.problem.user_type("truck"))
+    run.problem.add_fluent(fuel, default_initial_value=9)
+    run.problem.add_fluent("total", RealType(), default_initial_value=0)
+
+    def declared(fluents: dict[str, list[int]]) -> Any:
+        run.options["dimensions"] = [["fn", {"functions": {"fluents": fluents}}]]
+        return dimensions(run)
+
+    ((key, addinfo),), dropped = declared({"fuel-left": [0, 10, 2], "total": [0, 5, 1]})
+    assert (key, dropped) == ("fn", [])
+    assert sorted(addinfo["functions"]) == [
+        "(:function fuel-left_t1 0 10 2)",
+        "(:function fuel-left_t2 0 10 2)",
+        "(:function total 0 5 1)",
+    ]
+    assert declared({"water": [0, 5, 1]}) == ([], ["fn"])
+
+
+def test_uv_takes_the_utilities_of_the_task(tmp_path: Path) -> None:
+    run = _run({"dimensions": ["uv"]}, tmp_path)
+    assert dimensions(run) == ([], ["uv"])  # not an oversubscription task
+    depot = run.problem.fluent("depot")
+    for place in "ba":
+        run.problem.add_goal(depot(run.problem.object(place)))
+    soft = soften_goals(run.problem, {"first": 2, "step": 3})
+    ((key, addinfo),), dropped = dimensions(replace(run, problem=soft))
+    goals = {str(goal): value for goal, value in addinfo["utility-goals"].items()}
+    assert (key, goals, dropped) == ("uv", {"depot(b)": 2, "depot(a)": 5}, [])

@@ -46,6 +46,14 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class OversubscriptionConfig(_Model):
+    """The goals of every task become optional, goal number ``i`` (from 0) being
+    worth ``first + i * step``."""
+
+    first: int = Field(default=1, ge=1)
+    step: int = Field(default=0, ge=0)
+
+
 class BenchmarkConfig(_Model):
     """A benchmark source: git URL or local path, optionally pinned."""
 
@@ -60,6 +68,7 @@ class BenchmarkConfig(_Model):
     max_per_domain: int | None = Field(default=None, ge=1)
     attributes: dict[str, dict[str, Any]] = {}
     """Task attributes by ``fnmatch`` pattern on ``<domain>/<problem>``."""
+    oversubscription: OversubscriptionConfig | None = None
 
 
 class PlannerConfig(_Model):

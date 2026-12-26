@@ -184,6 +184,10 @@ benchmarks:
 `"${task.resource_kinds}"` of a variant becomes `[gripper]` on these tasks and
 `null` on the others.
 
+`oversubscription: {first: 2, step: 2}` on a benchmark makes the goals of its
+tasks optional, worth 2, 4, 6, ... in the order of the problem file; see
+[docs/architecture.md](docs/architecture.md#oversubscription-tasks).
+
 Tasks are found by layout: `pddl` (a directory with one domain file and
 problem files, or `pNN.pddl` / `pNN-<name>.pddl` with `pNN-domain.pddl` /
 `domain_pNN.pddl`; `.pddl` and `.hddl`) or `anml` (`*.anml` files). Anything else, including
@@ -355,8 +359,10 @@ run's valid, distinct plans with
 its `behaviour` and each dimension's value. `rc`/`ru` resources may be
 `{kinds: [truck]}` (the objects of those types, or of those unary
 predicates in an untyped domain), a list of names, `{file: ...}` next to the
-domain, or `(:resource ...)` lines; `fn` functions a list or a file; `uv`
-utility goals `{"delivered(p1)": 5}`. A dimension whose input has no value
+domain, or `(:resource ...)` lines; `fn` functions `{fluents: {fuel: [0, 100,
+5]}}` (minimum, maximum and bin width, for that fluent of every object), a list
+or a file; `uv` utility goals `{"delivered(p1)": 5}`, by default those of an
+[oversubscription task](docs/architecture.md#oversubscription-tasks). A dimension whose input has no value
 for a task is dropped for that task: the run values `dimensions` and
 `dropped` say which were used, so compare distance-based indicators only
 between runs with the same `dimensions`.

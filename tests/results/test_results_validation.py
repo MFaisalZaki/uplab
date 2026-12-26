@@ -89,6 +89,22 @@ def test_cost_is_length_without_metric(make_run, tmp_path: Path):
     }
 
 
+def test_soft_goals(make_run, tmp_path: Path):
+    """A plan that misses the goals of an oversubscription task is valid, and
+    costs its length: neither its utility nor the task's action costs."""
+    plans = [LONG, "move(a, b)\n", BAD]
+    run_dir = make_run(tmp_path, "local/route/p2", "good", plans=plans)
+    run = json.loads((run_dir / "run.json").read_text())
+    run["task"]["oversubscription"] = {"first": 10, "step": 5}
+    (run_dir / "run.json").write_text(json.dumps(run))
+    result = validate_run(run_dir)
+    assert [(p["valid"], p["cost"]) for p in result["plans"]] == [
+        (True, 2),
+        (True, 1),
+        (False, None),
+    ]
+
+
 def test_unreadable_plan_is_unvalidated(make_run, tmp_path: Path):
     result = validate_run(
         make_run(tmp_path, "local/route/p1", "good", plans=["fly(a)\n"])

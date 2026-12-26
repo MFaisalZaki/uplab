@@ -110,7 +110,7 @@ def _task(
 ) -> Task:
     fmt = raw.get("format", "pddl")
     files = _files(root, raw)
-    return {
+    task: Task = {
         "id": f"{benchmark.name}/{key}",
         "source": benchmark.name,
         "source_rev": lock.get("commit"),
@@ -127,6 +127,10 @@ def _task(
         "tags": list(raw.get("tags") or []),
         "attributes": _attributes(benchmark, key, raw),
     }
+    soft = benchmark.oversubscription
+    if soft:
+        task["oversubscription"] = {"first": soft.first, "step": soft.step}
+    return task
 
 
 def find_tasks(benchmark: BenchmarkConfig, lock: BenchmarkLock) -> list[Task]:

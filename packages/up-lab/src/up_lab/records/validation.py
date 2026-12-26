@@ -43,8 +43,13 @@ class _Verdict:
 
 def _cost(problem: AbstractProblem, plan: Plan, evaluations: dict[Any, Any]) -> Any:
     """The value of the problem's first quality metric, as UP's validator
-    evaluated it; the number of actions when the problem has no metric."""
-    metrics = getattr(problem, "quality_metrics", [])
+    evaluated it; the number of actions when the problem has no metric or only
+    utilities, which are not a cost."""
+    metrics = [
+        m
+        for m in getattr(problem, "quality_metrics", [])
+        if not (m.is_oversubscription() or m.is_temporal_oversubscription())
+    ]
     if not metrics:
         actions = plan_actions(plan)
         return None if actions is None else len(actions)

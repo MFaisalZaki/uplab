@@ -24,6 +24,7 @@ from unified_planning.shortcuts import (
 from up_lab_worker import PlanSetGenerationResult, PlanSetPlannerMixin, __version__
 from up_lab_worker.classify import classify
 from up_lab_worker.plans import canonical_plan, read_plan, write_plan
+from up_lab_worker.problems import UPLabTaskError, load_problem, soften_goals
 from up_lab_worker.process import Measurement
 from up_lab_worker.schema import empty_solve_output
 
@@ -350,6 +351,19 @@ def test_python_factory(tmp_path: Path) -> None:
         tmp_path / "plans/00001.plan"
     ).read_text() == "step_1\nstep_2\nstep_3\n"  # as UP prints actions
     assert len(valid_plans(tmp_path, make_problem(3))) == 1
+
+
+def test_soft_goals() -> None:
+    task: Any = pddl_task()
+    hard = load_problem(task)
+    soft = load_problem({**task, "oversubscription": {"first": 2, "step": 2}})
+    (metric,) = soft.quality_metrics
+    conjuncts = [c for g in hard.goals for c in (g.args if g.is_and() else [g])]
+    assert soft.goals == [] and hard.goals
+    assert [str(g) for g in metric.goals] == [str(c) for c in conjuncts]
+    assert list(metric.goals.values()) == [2 * i for i in range(1, len(conjuncts) + 1)]
+    with pytest.raises(UPLabTaskError, match="without goals"):
+        soften_goals(soft, {"first": 1, "step": 0})
 
 
 def test_rerun_starts_clean(tmp_path: Path) -> None:
