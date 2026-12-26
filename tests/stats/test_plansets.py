@@ -65,9 +65,17 @@ def test_coverage(exp_dir: Path) -> None:
 
 def test_survival(exp_dir: Path) -> None:
     table = plansets.survival(plansets.load(exp_dir)).droplevel("seed")
-    # nobody solved d/p3; e/q2's CPU time is past the limit, within the grace
-    assert table["A"].to_dict() == {"d/p1": 1, "d/p2": 9, "e/q1": 1, "e/q2": 100}
-    assert table["B"].to_dict() == {"d/p1": 2, "d/p2": 3, "e/q1": 100, "e/q2": 100}
+    # all instances, also d/p3, which nobody solved; e/q2's CPU time is past the
+    # limit, within the grace
+    assert table.index.tolist() == ["d/p1", "d/p2", "d/p3", "e/q1", "e/q2"]
+    assert table["A"].tolist() == [1, 9, 100, 1, 100]
+    assert table["B"].tolist() == [2, 3, 100, 100, 100]
+
+
+def test_survival_axis_ends_at_the_instances() -> None:
+    figures = pytest.importorskip("up_lab_stats.planset_figures")
+    assert figures._ticks_to(1076)[0] == 0 and figures._ticks_to(1076)[-1] == 1076
+    assert figures._ticks_to(5)[-1] == 5
 
 
 def test_results(exp_dir: Path) -> None:

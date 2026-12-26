@@ -254,14 +254,14 @@ def survival(runs: pd.DataFrame, measure: str = "cpu_time") -> pd.DataFrame:
     """
     :param runs: The runs of one request.
     :param measure: ``cpu_time`` or ``wall_time``.
-    :return: The time of every variant on the instances any variant solved;
-        the time limit where it did not solve one.
+    :return: The time of every variant on every instance; the time limit where
+        it did not solve one.
     """
     limit = runs["time_limit"].max()
     times = runs[measure].clip(upper=limit).where(runs["solved"])
     wide = runs.assign(time=times).set_index([*INSTANCE, "variant"])["time"]
     table = cast(pd.DataFrame, wide.unstack("variant"))
-    return table.dropna(how="all").fillna(limit)
+    return table.fillna(limit)
 
 
 ENDS = {

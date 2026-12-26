@@ -15,6 +15,7 @@ import matplotlib as mpl
 import numpy as np
 import pandas as pd
 from matplotlib.figure import Figure
+from matplotlib.ticker import MaxNLocator
 
 from up_lab.config import UPLabError
 from up_lab_stats import planset_versus, planset_violin
@@ -238,13 +239,19 @@ def solved_figure(runs: pd.DataFrame, labels: Labels) -> Figure:
     return figure
 
 
+def _ticks_to(end: int) -> list[int]:
+    """Round numbers from 0, and `end` itself with room for its label."""
+    steps = MaxNLocator(4, integer=True).tick_values(0, end)
+    return [*(int(step) for step in steps if 0 <= step <= 0.8 * end), end]
+
+
 def survival_figure(
     runs: pd.DataFrame, labels: Labels, layout: str, measure: str = "cpu_time"
 ) -> Figure:
     """
     Lines: every variant's times in increasing order, one panel per
-    request, over the instances any variant solved. Those a variant did not
-    solve are at the time limit.
+    request, over all instances: the axis ends at their number. Those a variant
+    did not solve are at the time limit.
 
     :param layout: How the panels are arranged: a key of :data:`LAYOUTS`.
     :param measure: ``cpu_time`` or ``wall_time``.
@@ -277,6 +284,8 @@ def survival_figure(
                 **line,
             )
         axes.set_title(labels[request], fontsize=9)
+        axes.set_xlim(0, len(times))
+        axes.set_xticks(_ticks_to(len(times)))
         axes.grid()
     for axes in grid.flat[len(parts) :]:
         axes.set_visible(False)
