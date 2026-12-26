@@ -170,6 +170,9 @@ problem: no goals, and Unified Planning's `Oversubscription` metric as the only
 one, so action costs are dropped and `validate` reports a plan's length as its
 cost. `run.json` has the option as `task.oversubscription`.
 
+On these tasks a request's `quality_bound` may be below 1: it is a budget,
+relative to a cheapest plan that reaches all the goals.
+
 ### Benchmark manifest (`uplab-benchmark.yaml`)
 
 Optional; in the repository root (or `subdir`), or given by `manifest:`.
@@ -202,6 +205,7 @@ runs/<run-id>/
   plans/00001.plan one file per plan
   events.jsonl     timeline
   stdout.log stderr.log
+  work/            the planner's current directory, removed when the run ends
   validation.json  written by collect
   record.jsonld    merged JSON-LD record written by collect; this is what the store loads
 ```

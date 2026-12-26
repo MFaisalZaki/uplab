@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 from unified_planning.engines import ValidationResultStatus
-from unified_planning.exceptions import UPException
+from unified_planning.exceptions import UPException, UPUsageError
 from unified_planning.io import PDDLReader
 from unified_planning.plans import ActionInstance, TimeTriggeredPlan
 from unified_planning.shortcuts import (
@@ -25,7 +25,7 @@ from up_lab_worker import PlanSetGenerationResult, PlanSetPlannerMixin, __versio
 from up_lab_worker.classify import classify
 from up_lab_worker.plans import canonical_plan, read_plan, write_plan
 from up_lab_worker.problems import UPLabTaskError, load_problem, soften_goals
-from up_lab_worker.process import Measurement
+from up_lab_worker.process import Measurement, run_measured
 from up_lab_worker.schema import empty_solve_output
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -364,6 +364,32 @@ def test_soft_goals() -> None:
     assert list(metric.goals.values()) == [2 * i for i in range(1, len(conjuncts) + 1)]
     with pytest.raises(UPLabTaskError, match="without goals"):
         soften_goals(soft, {"first": 1, "step": 0})
+
+
+def test_a_bound_below_one_is_for_oversubscription() -> None:
+    sys.path.insert(0, str(FIXTURES))
+    from toy_engines import ToyPlanSet
+
+    task: Any = pddl_task()
+    engine = ToyPlanSet()
+    with pytest.raises(UPUsageError, match="at least 1"):
+        engine.get_plan_set(load_problem(task), 1, quality_bound=0.5)
+    soft = load_problem({**task, "oversubscription": {"first": 1, "step": 0}})
+    engine.skip_checks = True
+    assert engine.get_plan_set(soft, 1, quality_bound=0.5) is not None
+    with pytest.raises(UPUsageError, match="at least 1"):
+        engine.get_plan_set(soft, 1, quality_bound=0)
+
+
+def test_runs_have_their_own_working_directory(tmp_path: Path) -> None:
+    """Planners write files of fixed names, which runs in parallel must not share."""
+    code = "import os; open('output.sas', 'x'); print(os.getcwd())"
+    for name in ("a", "b", "a"):
+        run_dir = tmp_path / name
+        run_dir.mkdir(exist_ok=True)
+        assert run_measured([sys.executable, "-c", code], run_dir).returncode == 0
+        assert (run_dir / "stdout.log").read_text() == f"{run_dir / 'work'}\n"
+        assert not (run_dir / "work").exists()
 
 
 def test_rerun_starts_clean(tmp_path: Path) -> None:

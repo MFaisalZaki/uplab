@@ -145,6 +145,7 @@ def drive(run_dir: Path) -> Result:
     :param run_dir: the run directory, containing ``run.json``.
     :return: the content of ``result.json``.
     """
+    run_dir = run_dir.resolve()  # the solving process runs elsewhere
     run = cast(RunSpec, _load(run_dir / "run.json"))
     _clean(run_dir)
     measured = run_measured(

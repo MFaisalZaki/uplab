@@ -70,7 +70,9 @@ class PlanSetPlannerMixin(ABC):
         :param problem: is the `AbstractProblem` to solve.
         :param k: is the number of plans requested; `None` means as many as possible.
         :param quality_bound: plans may cost up to `quality_bound` times the cost
-            of an optimal plan; defaults to `None` (no bound).
+            of an optimal plan; defaults to `None` (no bound). On an
+            oversubscription problem the reference is a cheapest plan for all the
+            goals with a utility, and the bound may be below 1: a budget.
         :param diversity: is an opaque, JSON-like description of the diversity
             requested, interpreted by the planner; defaults to `None`.
         :param timeout: is the time in seconds that the planner has at max;
@@ -85,7 +87,10 @@ class PlanSetPlannerMixin(ABC):
         _check_support(self, problem)
         if k is not None and k < 1:
             raise UPUsageError("The number of plans must be positive!")
-        if quality_bound is not None and quality_bound < 1:
+        if quality_bound is not None and not (
+            quality_bound >= 1
+            or (quality_bound > 0 and "OVERSUBSCRIPTION" in problem.kind.features)
+        ):
             raise UPUsageError("The quality bound must be at least 1!")
         return self._get_plan_set(
             problem, k, quality_bound, diversity, timeout, output_stream, on_plan
